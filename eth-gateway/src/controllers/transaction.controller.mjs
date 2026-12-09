@@ -1,11 +1,14 @@
 import {
     sendNativeTransaction,
+    sendTokenTransaction,
     getTransactionByHash
 } from "../services/transaction.service.mjs";
 
 import { ethers } from "ethers";
 
-const provider = new ethers.JsonRpcProvider(process.env.ETH_RPC_URL);
+const provider = new ethers.JsonRpcProvider(
+    process.env.ETH_RPC_URL
+);
 
 function isValidTxHash(hash) {
     return /^0x([A-Fa-f0-9]{64})$/.test(hash);
@@ -13,15 +16,18 @@ function isValidTxHash(hash) {
 
 export async function transactionRoutes(app) {
 
-    // 🚀 ОТПРАВКА ТРАНЗАКЦИИ
+    // Отправка нативного ETH
     app.post("/send", async (request, reply) => {
         try {
-            const result = await sendNativeTransaction(request.body);
+            const result = await sendNativeTransaction(
+                request.body
+            );
 
             return {
                 ok: true,
                 data: result
             };
+
         } catch (error) {
             request.log.error(error);
             reply.code(400);
@@ -33,13 +39,43 @@ export async function transactionRoutes(app) {
         }
     });
 
-    // 🔍 ПОЛУЧЕНИЕ ТРАНЗАКЦИИ
+
+    // Отправка токенов ERC-20 (USDT, USDC)
+    app.post("/send-token", async (request, reply) => {
+        try {
+            const result = await sendTokenTransaction(
+                request.body ?? {}
+            );
+
+            return {
+                ok: true,
+                data: result
+            };
+
+        } catch (error) {
+            request.log.error({
+                code: error?.code ?? null
+            }, "ERC20 transaction failed");
+
+            reply.code(400);
+
+            return {
+                ok: false,
+                error: error?.message ||
+                    "ERC20 transaction failed"
+            };
+        }
+    });
+
+
+    // Получение информации о транзакции
     app.get("/tx/:hash", async (request, reply) => {
         try {
             const { hash } = request.params;
 
             if (!isValidTxHash(hash)) {
                 reply.code(400);
+
                 return {
                     ok: false,
                     error: "Invalid transaction hash format"
@@ -52,6 +88,7 @@ export async function transactionRoutes(app) {
                 ok: true,
                 data: result
             };
+
         } catch (error) {
             request.log.error(error);
             reply.code(400);
@@ -63,13 +100,15 @@ export async function transactionRoutes(app) {
         }
     });
 
-    // 💰 ESTIMATE FEE (НОВОЕ)
+
+    // Расчёт комиссии
     app.post("/estimate-fee", async (request, reply) => {
         try {
             const { from, to, value, data } = request.body;
 
             if (!to) {
                 reply.code(400);
+
                 return {
                     ok: false,
                     error: "Field 'to' is required"
@@ -79,21 +118,31 @@ export async function transactionRoutes(app) {
             const tx = {
                 from: from || undefined,
                 to,
-                value: value !== undefined && value !== null && value !== ""
-                    ? ethers.parseEther(value.toString())
-                    : undefined,
+                value:
+                    value !== undefined &&
+                    value !== null &&
+                    value !== ""
+                        ? ethers.parseEther(value.toString())
+                        : undefined,
                 data: data || "0x"
             };
 
-            request.log.info({ tx }, "Estimate fee request payload");
+            request.log.info(
+                { tx },
+                "Estimate fee request payload"
+            );
 
             const feeData = await provider.getFeeData();
 
-            const maxFeePerGas = feeData?.maxFeePerGas ?? feeData?.gasPrice;
-            const maxPriorityFeePerGas = feeData?.maxPriorityFeePerGas ?? null;
+            const maxFeePerGas =
+                feeData?.maxFeePerGas ?? feeData?.gasPrice;
+
+            const maxPriorityFeePerGas =
+                feeData?.maxPriorityFeePerGas ?? null;
 
             if (!maxFeePerGas) {
                 reply.code(400);
+
                 return {
                     ok: false,
                     error: "Provider did not return maxFeePerGas or gasPrice"
@@ -102,8 +151,11 @@ export async function transactionRoutes(app) {
 
             let gasLimit;
 
-            // native ETH transfer
-            if ((!data || data === "0x") && tx.value !== undefined) {
+            // Нативный ETH
+            if (
+                (!data || data === "0x") &&
+                tx.value !== undefined
+            ) {
                 gasLimit = 21000n;
             } else {
                 gasLimit = await provider.estimateGas(tx);
@@ -115,10 +167,20 @@ export async function transactionRoutes(app) {
                 ok: true,
                 data: {
                     gasLimit: gasLimit.toString(),
-                    maxFeePerGas: maxFeePerGas.toString(),
-                    maxPriorityFeePerGas: maxPriorityFeePerGas ? maxPriorityFeePerGas.toString() : null,
-                    estimatedFee: estimatedFee.toString(),
-                    estimatedFeeEth: ethers.formatEther(estimatedFee)
+
+                    maxFeePerGas:
+                        maxFeePerGas.toString(),
+
+                    maxPriorityFeePerGas:
+                        maxPriorityFeePerGas
+                            ? maxPriorityFeePerGas.toString()
+                            : null,
+
+                    estimatedFee:
+                        estimatedFee.toString(),
+
+                    estimatedFeeEth:
+                        ethers.formatEther(estimatedFee)
                 }
             };
 

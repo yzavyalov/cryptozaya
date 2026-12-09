@@ -5,7 +5,7 @@ import { buildApp } from "./src/app.mjs";
 loadEnv();
 
 const PORT = Number(process.env.PORT || 3010);
-const HOST = process.env.HOST || "0.0.0.0";
+const HOST = process.env.HOST || "0.0.0.1";
 const ETH_RPC_URL = process.env.ETH_RPC_URL;
 const ETH_CHAIN_ID = Number(process.env.ETH_CHAIN_ID || 11155111);
 const ETH_NETWORK = process.env.ETH_NETWORK || "sepolia";

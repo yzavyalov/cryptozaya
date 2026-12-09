@@ -46,11 +46,13 @@ return [
     ],
 
     'ethereum' => [
-    'url' => env('ETH_SERVICE_URL'),
-    'tokens' => [
+        'url' => env('ETH_SERVICE_URL'),
+        'secret' => env('ETH_SERVICE_SECRET'),
+
+        'tokens' => [
             'usdt' => env('ETH_USDT_CONTRACT'),
             'usdc' => env('ETH_USDC_CONTRACT'),
         ],
-],
+    ],
 
 ];
