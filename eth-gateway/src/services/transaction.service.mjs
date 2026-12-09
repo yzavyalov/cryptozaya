@@ -250,9 +250,9 @@ export async function sendTokenTransaction({
                 amountRaw
             );
 
-        // Резерв газа 20%
+        // Используем gasLimit, рассчитанный Ethereum RPC
 
-        const gasLimit = (estimatedGas * 120n + 99n) / 100n;
+        const gasLimit = estimatedGas;
 
         // Получение стоимости газа
 
