@@ -556,9 +556,12 @@ class EthereumService
         string $asset,
         string $privateKey,
         string $to,
-        string $amount
+        string $amount,
+        string $sender
     ): array {
         $asset = strtoupper(trim($asset));
+        $sender = $this->validateAddress($sender);
+        \App\Services\Operations\TransferForm::validate('ethereum',$asset,$amount,$to);
 
         $to = $this->validateRecipient($to);
 
@@ -600,6 +603,7 @@ class EthereumService
         if ($asset === 'ETH') {
             return $this->postToNode('/send', [
                 'encrypted_private_key' => $decodedKey,
+                'expected_sender' => $sender,
                 'to' => $to,
                 'amount' => $amount,
             ]);
@@ -611,6 +615,7 @@ class EthereumService
             'asset' => $asset,
             'contract' => $token['address'],
             'privateKey' => $decodedKey,
+            'expected_sender' => $sender,
             'to' => $to,
             'amount' => $amount,
         ]);

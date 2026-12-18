@@ -1,59 +1,36 @@
 <?php
-
 namespace App\Livewire;
 
-use App\Services\Tron\TronService;
-use Illuminate\Support\Facades\Log;
+use App\Services\Operations\RecipientAddress;
+use App\Services\Operations\WalletBalanceSnapshot;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class WalletBalance extends Component
 {
-    public string $wallet = '';
-    public ?array $balance = null;
+    public string $wallet='';
+    public string $network='tron';
+    #[Locked]
+    public ?array $balance=null;
 
-    protected function rules(): array
+    public function checkBalance(): void
     {
-        return [
-            'wallet' => [
-                'required',
-                'string',
-                'max:64',
-                // запрещаем HTML / теги
-                'regex:/^[a-zA-Z0-9]+$/',
-            ],
-        ];
+        abort_unless(Auth::check() && (int)session()->get('security_verified_user_id') === (int)Auth::id(),403);
+        $this->balance=null;
+        $this->validate(['network'=>'required|in:tron,ethereum','wallet'=>'required|string|max:42']);
+        $address=RecipientAddress::canonical($this->network,trim($this->wallet));
+        if (!$address) { $this->addError('wallet','Invalid address for selected network.'); return; }
+        if (!RateLimiter::attempt('wallet-balance:'.Auth::id(),12,fn()=>true,60)) {
+            $this->addError('wallet','Too many requests. Try again shortly.'); return;
+        }
+        $this->balance=app(WalletBalanceSnapshot::class)->read($this->network,$address);
     }
 
-    protected array $messages = [
-        'wallet.required' => 'Wallet address is required.',
-        'wallet.regex' => 'Wallet address contains invalid characters.',
-    ];
-
-    public function checkBalance()
+    public function updated($property): void
     {
-        $this->validate();
-
-        $this->balance = null;
-
-        try {
-            $tron = app(TronService::class);
-
-            $result = $tron->getAllBalances($this->wallet);
-
-            if (!isset($result['balances'])) {
-                throw new \Exception('Invalid response from TRON service');
-            }
-
-            $this->balance = $result['balances'];
-
-        } catch (\Throwable $e) {
-            Log::error('Wallet balance error', [
-                'wallet' => $this->wallet,
-                'message' => $e->getMessage(),
-            ]);
-
-            session()->flash('error', 'Failed to fetch wallet balance.');
-        }
+        if (in_array($property,['wallet','network'],true)) $this->balance=null;
     }
 
     public function render()

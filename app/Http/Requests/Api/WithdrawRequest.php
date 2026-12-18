@@ -25,11 +25,11 @@ class WithdrawRequest extends FormRequest
     {
         return [
             'address' => ['required', 'string', new WalletAddress()],
-            'amount' => 'required|numeric|min:0.000000000000000001',
+            'amount' => ['required', 'string', 'regex:/^[0-9]{1,8}(?:\.[0-9]{1,8})?$/D'],
             'currency' => 'required|string|min:3|max:20',
             'currency_to' => 'nullable|string|exists:currencies,name',
             'user_id' => 'required|integer',
-            'transaction_id' => 'nullable|string',
+            'transaction_id' => 'required|string|max:128',
         ];
     }
 

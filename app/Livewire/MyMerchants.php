@@ -5,13 +5,13 @@ namespace App\Livewire;
 use App\Http\Enums\MerchantWalletStatusEnum;
 use App\Models\Merchant;
 use App\Services\MerchantTokenService;
-use App\Services\Operations\MerchantWallet\MerchantWalletService;
 use Livewire\Component;
 use Illuminate\Support\Facades\Auth;
 
 class MyMerchants extends Component
 {
     public $merchants = [];
+    #[\Livewire\Attributes\Locked]
     public $generatedTokens = [];
 
     public array $cburls = [];
@@ -34,6 +34,7 @@ class MyMerchants extends Component
 
     public function createToken($id)
     {
+        Auth::user()->merchants()->where('merchants.id',$id)->firstOrFail();
         $token = app(MerchantTokenService::class)->createToken();
         $this->generatedTokens[$id] = $token;
     }
@@ -43,11 +44,10 @@ class MyMerchants extends Component
         $token = $this->generatedTokens[$id] ?? null;
         if (!$token) return;
 
-        $this->dispatch('copy-token', token: $token);
-
-        $merchant = Merchant::findOrFail($id);
+        $merchant = Auth::user()->merchants()->where('merchants.id',$id)->firstOrFail();
         $merchant->token = hash('sha256', $token);
         $merchant->save();
+        $this->dispatch('copy-token', token: $token);
 
         unset($this->generatedTokens[$id]);
 
@@ -69,7 +69,7 @@ class MyMerchants extends Component
             "cburls.$merchantId" => ['required', 'url', 'max:255'],
         ]);
 
-        $merchant = Merchant::findOrFail($merchantId);
+        $merchant = Auth::user()->merchants()->where('merchants.id',$merchantId)->firstOrFail();
         $merchant->cburl = $this->cburls[$merchantId];
         $merchant->save();
 
@@ -81,39 +81,13 @@ class MyMerchants extends Component
 
     public function createMainWallet($merchantId)
     {
-        $merchant = Merchant::query()->findOrFail($merchantId);
-
-        if ($merchant->mainWallet()) {
-            return;
-        }
-
-        $data['merchant_id'] = $merchantId;
-
-        $merchantWallet = app(MerchantWalletService::class)->create($data);
-
-        $merchantWallet->status = MerchantWalletStatusEnum::MAIN;
-
-        $merchantWallet->save();
-
-        $this->loadMerchants();
+        Auth::user()->merchants()->where('merchants.id',$merchantId)->firstOrFail();
+        return $this->redirectRoute('merchants-main-wallets');
     }
 
     public function createWithdrawWallet($merchantId)
     {
-        $merchant = Merchant::query()->findOrFail($merchantId);
-
-        if ($merchant->withDrawWallet()) {
-            return;
-        }
-
-        $data['merchant_id'] = $merchantId;
-
-        $merchantWallet = app(MerchantWalletService::class)->create($data);
-
-        $merchantWallet->status = MerchantWalletStatusEnum::WITHDRAW;
-
-        $merchantWallet->save();
-
-        $this->loadMerchants();
+        Auth::user()->merchants()->where('merchants.id',$merchantId)->firstOrFail();
+        return $this->redirectRoute('merchants-main-wallets');
     }
 }

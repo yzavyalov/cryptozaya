@@ -3,7 +3,7 @@ import path from "path";
 import https from "https";
 import http from "http";
 import dotenv from "dotenv";
-import crypto from "crypto";
+import { signedHeaders } from "../shared/internalHmac.mjs";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
@@ -12,19 +12,14 @@ if (!APP_URL) {
     throw new Error("APP_URL is not defined in .env");
 }
 
-if (!process.env.WEBHOOK_SECRET) {
-    throw new Error("WEBHOOK_SECRET is not defined in .env");
+if (!process.env.ETH_WEBHOOK_SECRET) {
+    throw new Error("ETH_WEBHOOK_SECRET is not defined in .env");
 }
 
 const WALLETS_URL = `${APP_URL}/api/internal/eth-wallets`;
 const FILE_PATH = path.resolve(process.cwd(), "eth_wallets.json");
 const LOG_FILE = path.resolve(process.cwd(), "scan_logs.log");
 
-const payload = "";
-const signature = crypto
-    .createHmac("sha256", process.env.WEBHOOK_SECRET)
-    .update(payload)
-    .digest("hex");
 
 function logToFile(...args) {
     try {
@@ -53,9 +48,7 @@ function fetchWallets() {
         logToFile("Fetching wallets from:", WALLETS_URL);
 
         lib.get(WALLETS_URL, {
-            headers: {
-                "X-Signature": signature,
-            },
+            headers: signedHeaders(process.env.ETH_WEBHOOK_SECRET, "GET", WALLETS_URL),
         }, res => {
             let data = "";
             logToFile("res.statusCode:", res.statusCode);

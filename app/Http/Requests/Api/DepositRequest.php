@@ -23,11 +23,11 @@
         public function rules(): array
         {
             return [
-                'amount' => 'required|numeric|min:0.000000000000000001',
+                'amount' => 'required|string|max:27',
                 'currency' => 'required|string|min:3|max:20',
                 'currency_to' => 'nullable|string|exists:currencies,name',
                 'user_id' => 'required|integer',
-                'transaction_id' => 'nullable|string',
+                'transaction_id' => 'required|string|max:128',
             ];
         }
 

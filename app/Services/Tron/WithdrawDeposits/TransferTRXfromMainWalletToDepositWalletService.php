@@ -14,9 +14,7 @@ class TransferTRXfromMainWalletToDepositWalletService
     }
     public function TransferTRXfromMainWalletToDepositWallet(MerchantWallet $mainWallet, $depositWallet, $amount)
     {
-        $privateKey = MerchantWalletService::getPrivateKey($mainWallet->number);
-
-        $request = $this->tronService->send('TRX',$privateKey,$depositWallet,$amount);
+        throw new \RuntimeException('Legacy fee funding disabled.');
     }
 
     public function changeStatusDeposit()

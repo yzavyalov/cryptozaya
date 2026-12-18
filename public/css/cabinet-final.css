@@ -1,0 +1,9 @@
+/* Shared responsive constraints; retain existing cabinet design. */
+.cz-main,.cz-content,.cz-content .card,.cz-content .row > *{min-width:0}
+.cz-content .table-responsive{max-width:100%;overflow-x:auto}
+.cz-content .form-control,.cz-content .form-select{max-width:100%}
+.cz-content pre,.cz-content code{overflow-wrap:anywhere;white-space:pre-wrap}
+.cz-content .modal-body{overflow-wrap:anywhere}
+.cz-final-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.cz-final-address{overflow-wrap:anywhere;word-break:break-word}
+@media(max-width:767px){.cz-content{padding:12px!important}.cz-topbar{gap:8px}.cz-profile-email{max-width:42vw;overflow:hidden;text-overflow:ellipsis}.cz-content .btn{white-space:normal}.cz-final-grid{grid-template-columns:1fr}.cz-content .modal-dialog{margin:8px}.cz-content .table-responsive{overscroll-behavior-x:contain}}

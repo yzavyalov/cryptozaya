@@ -1,0 +1,1202 @@
+/* =========================================
+   Wallet dashboard
+   ========================================= */
+
+.cz-wallet-dashboard {
+    min-width: 0;
+    color: #101828;
+}
+
+.cz-wallet-dashboard button,
+.cz-wallet-dashboard a {
+    -webkit-tap-highlight-color: transparent;
+}
+
+.cz-crypto-icon {
+    display: block;
+    flex-shrink: 0;
+}
+
+/* =========================================
+   Balance slider
+   ========================================= */
+
+.cz-wallet-dashboard .cz-balances-section {
+    padding: 14px 0 24px;
+}
+
+.cz-slider-layout {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) 38px;
+    align-items: center;
+    gap: 18px;
+}
+
+.cz-wallet-dashboard .cz-balance-slider {
+    display: flex;
+    gap: 22px;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 0;
+
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+}
+
+.cz-balance-slider::-webkit-scrollbar {
+    display: none;
+}
+
+.cz-wallet-dashboard .cz-balance-card {
+    flex: 0 0 calc((100% - 44px) / 3);
+    min-width: 0;
+
+    padding: 20px 24px;
+
+    border: 0;
+    border-radius: 17px;
+
+    background: #edf4ff;
+
+    scroll-snap-align: start;
+}
+
+.cz-wallet-dashboard .cz-balance-usdt {
+    background: #e7f7f1;
+}
+
+.cz-wallet-dashboard .cz-balance-usdc {
+    background: #eaf2fc;
+}
+
+.cz-wallet-dashboard .cz-balance-eth {
+    background: #eeeffc;
+}
+
+.cz-wallet-dashboard .cz-balance-trx {
+    background: #fceef0;
+}
+
+.cz-balance-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.cz-wallet-dashboard .cz-balance-asset {
+    color: #101828;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.cz-wallet-dashboard .cz-balance-network {
+    margin-top: 3px;
+
+    color: #344054;
+    font-size: 12px;
+}
+
+.cz-wallet-dashboard .cz-balance-value {
+    margin-top: 15px;
+
+    color: #101828;
+    font-size: clamp(22px, 2.2vw, 32px);
+    font-weight: 750;
+
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.6px;
+    line-height: 1.3;
+
+    overflow-wrap: anywhere;
+}
+
+.cz-slider-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 38px;
+    height: 38px;
+
+    border: 1px solid #e0e7ef;
+    border-radius: 50%;
+
+    background: #ffffff;
+    color: #17243b;
+
+    cursor: pointer;
+}
+
+.cz-slider-arrow:hover {
+    color: #006bff;
+    border-color: #006bff;
+}
+
+.cz-slider-dots {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+
+    margin-top: 18px;
+}
+
+.cz-slider-dot {
+    width: 10px;
+    height: 10px;
+
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+
+    background: #dce7f7;
+}
+
+.cz-slider-dot.active {
+    background: #006bff;
+}
+
+.cz-no-balances {
+    width: 100%;
+    padding: 30px 16px;
+
+    border-radius: 15px;
+    background: #f6f8fb;
+
+    color: #748196;
+    text-align: center;
+}
+
+/* =========================================
+   Main actions
+   ========================================= */
+
+.cz-main-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+
+    padding: 20px 0 24px;
+    margin-bottom: 24px;
+
+    border-top: 1px solid #edf0f5;
+    border-bottom: 1px solid #edf0f5;
+}
+
+.cz-main-action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 11px;
+
+    width: 100%;
+    min-height: 58px;
+
+    padding: 12px 10px;
+
+    border: 0;
+    border-radius: 12px;
+
+    background: #eaf2ff;
+    color: #005ce6;
+
+    font-size: 14px;
+    font-weight: 600;
+
+    cursor: pointer;
+}
+
+.cz-main-action svg {
+    flex-shrink: 0;
+}
+
+.cz-main-action:hover {
+    background: #dceaff;
+}
+
+.cz-main-action-primary {
+    background: #0065f5;
+    color: #ffffff;
+}
+
+.cz-main-action-primary:hover {
+    background: #0055d6;
+}
+
+.cz-main-action:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.cz-create-dropdown {
+    min-width: 0;
+}
+
+/* =========================================
+   Wallet panel
+   ========================================= */
+
+.cz-wallet-panel {
+    padding: 18px;
+
+    border: 1px solid #e9edf3;
+    border-radius: 17px;
+
+    background: #ffffff;
+
+    box-shadow: 0 8px 30px rgba(20, 50, 90, 0.035);
+}
+
+.cz-wallet-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+
+    margin-bottom: 18px;
+}
+
+.cz-wallet-panel-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+
+    flex-shrink: 0;
+}
+
+.cz-wallet-panel-title h2 {
+    margin: 0;
+
+    color: #101828;
+    font-size: 22px;
+    font-weight: 750;
+    letter-spacing: -0.5px;
+}
+
+.cz-wallet-count {
+    padding: 5px 9px;
+
+    border-radius: 7px;
+    background: #eaf2ff;
+    color: #0060e8;
+
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* =========================================
+   Filters
+   ========================================= */
+
+.cz-wallet-filters {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+
+    min-width: 0;
+}
+
+.cz-search-field {
+    position: relative;
+    min-width: 0;
+}
+
+.cz-search-field > svg {
+    position: absolute;
+    top: 50%;
+    left: 12px;
+
+    transform: translateY(-50%);
+
+    color: #344054;
+    pointer-events: none;
+}
+
+.cz-search-field .form-control {
+    width: 265px;
+    max-width: 100%;
+    min-height: 42px;
+
+    padding-left: 38px;
+
+    border-color: #dfe5ee;
+    border-radius: 9px;
+
+    font-size: 12px;
+}
+
+.cz-network-filter {
+    width: 145px;
+    min-height: 42px;
+
+    border-color: #dfe5ee;
+    border-radius: 9px;
+
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.cz-mobile-search-button {
+    display: none;
+}
+
+/* =========================================
+   Desktop wallet table
+   ========================================= */
+
+.cz-wallet-table-heading,
+.cz-wallet-table-row {
+    display: grid;
+
+    grid-template-columns:
+        minmax(0, 2.25fr)
+        minmax(100px, 0.9fr)
+        minmax(0, 1.15fr)
+        minmax(110px, 0.95fr)
+        155px;
+
+    align-items: center;
+    gap: 12px;
+}
+
+.cz-wallet-table-heading {
+    padding: 14px 10px;
+
+    border-radius: 10px 10px 0 0;
+
+    background: #f4f6fa;
+    color: #17243b;
+
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.cz-wallet-entry {
+    border-bottom: 1px solid #edf0f5;
+}
+
+.cz-wallet-entry:last-child {
+    border-bottom: 0;
+}
+
+.cz-wallet-table-row {
+    min-height: 76px;
+    padding: 13px 10px;
+}
+
+.cz-wallet-table-row:hover {
+    background: #fafcff;
+}
+
+/* Wallet identity */
+
+.cz-wallet-identity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    min-width: 0;
+}
+
+.cz-mini-qr {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+
+    padding: 0;
+    border: 0;
+
+    background: #ffffff;
+    cursor: pointer;
+}
+
+.cz-mini-qr svg {
+    width: 46px;
+    height: 46px;
+}
+
+.cz-wallet-identity-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.cz-wallet-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+
+    max-width: 100%;
+
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 7px;
+
+    background: #eaf2ff;
+    color: #15345f;
+
+    font-size: 12px;
+    font-weight: 650;
+
+    text-align: left;
+}
+
+.cz-wallet-label svg {
+    color: #006bff;
+    flex-shrink: 0;
+}
+
+.cz-wallet-label span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cz-wallet-label:hover {
+    background: #dceaff;
+}
+
+.cz-address-line {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+
+    min-width: 0;
+    margin-top: 5px;
+}
+
+.cz-address-short {
+    min-width: 0;
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    color: #475467;
+    font-size: 11px;
+
+    user-select: all;
+}
+
+.cz-copy-address {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    flex-shrink: 0;
+
+    padding: 3px;
+    border: 0;
+
+    background: transparent;
+    color: #344054;
+}
+
+.cz-copy-address:hover {
+    color: #006bff;
+}
+
+/* Network */
+
+.cz-wallet-network-cell {
+    min-width: 0;
+}
+
+.cz-network-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+
+    max-width: 100%;
+
+    padding: 5px 7px;
+
+    border-radius: 8px;
+    background: #f1f5fb;
+
+    color: #101828;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+/* Wallet balances */
+
+.cz-wallet-balance-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+
+    min-width: 0;
+}
+
+.cz-table-balance {
+    color: #101828;
+    font-size: 13px;
+    font-weight: 600;
+
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.cz-table-balance span {
+    white-space: nowrap;
+}
+
+.cz-balance-unavailable {
+    color: #986a00;
+    font-size: 11px;
+}
+
+/* Date */
+
+.cz-wallet-created {
+    color: #344054;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+/* Row actions */
+
+.cz-table-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.cz-table-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+
+    min-height: 34px;
+
+    padding: 6px 9px;
+
+    border: 1px solid #e0e7f0;
+    border-radius: 8px;
+
+    background: #ffffff;
+    color: #006bff;
+
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.cz-table-action:hover {
+    border-color: #b7d3ff;
+    background: #edf4ff;
+    color: #0055d6;
+}
+
+.cz-square-action {
+    width: 34px;
+    padding: 5px;
+}
+
+.cz-square-action svg {
+    flex-shrink: 0;
+}
+
+/* =========================================
+   Inline label editor
+   ========================================= */
+
+.cz-inline-label-form {
+    padding: 15px;
+    margin: 0 10px 12px;
+
+    border: 1px solid #dce7f7;
+    border-radius: 10px;
+
+    background: #f7faff;
+}
+
+.cz-inline-label-form .form-label {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.cz-inline-label-controls {
+    display: flex;
+    gap: 8px;
+}
+
+.cz-inline-label-controls input {
+    flex: 1;
+    min-width: 0;
+}
+
+.cz-wallet-dashboard .cz-wallet-empty {
+    padding: 35px 15px;
+
+    color: #748196;
+    font-size: 14px;
+    text-align: center;
+}
+
+/* =========================================
+   Mobile wallet elements
+   ========================================= */
+
+.cz-mobile-wallet-row,
+.cz-mobile-wallet-details {
+    display: none;
+}
+
+/* =========================================
+   Dialogs
+   ========================================= */
+
+.cz-wallet-dialog {
+    width: min(460px, calc(100% - 28px));
+    max-height: 85dvh;
+
+    padding: 22px;
+
+    border: 1px solid #e0e7ef;
+    border-radius: 18px;
+
+    background: #ffffff;
+    color: #101828;
+
+    box-shadow: 0 20px 70px rgba(20, 35, 65, 0.18);
+
+    overflow-y: auto;
+}
+
+.cz-wallet-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.42);
+}
+
+.cz-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+
+    margin-bottom: 18px;
+}
+
+.cz-dialog-header h3 {
+    margin: 0;
+
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.cz-dialog-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 32px;
+    height: 32px;
+
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+
+    background: #f3f6fa;
+    color: #344054;
+}
+
+.cz-dialog-wallets {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cz-select-wallet {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    width: 100%;
+    min-width: 0;
+
+    padding: 12px;
+
+    border: 1px solid #e5ebf3;
+    border-radius: 10px;
+
+    background: #ffffff;
+    color: #17243b;
+
+    text-align: left;
+    text-decoration: none;
+}
+
+.cz-select-wallet:hover {
+    background: #f3f7ff;
+    border-color: #bfd6fc;
+}
+
+.cz-select-wallet-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    flex: 1;
+    min-width: 0;
+}
+
+.cz-select-wallet-info strong {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.cz-select-wallet-info span {
+    color: #667085;
+    font-size: 11px;
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Receive dialog */
+
+.cz-receive-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+}
+
+.cz-receive-content h4 {
+    margin: 0;
+
+    font-size: 17px;
+    font-weight: 700;
+    text-align: center;
+
+    overflow-wrap: anywhere;
+}
+
+.cz-receive-network {
+    color: #667085;
+    font-size: 13px;
+}
+
+.cz-receive-qr {
+    padding: 12px;
+
+    border: 1px solid #edf0f5;
+    border-radius: 12px;
+
+    background: #ffffff;
+}
+
+.cz-receive-qr svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
+.cz-receive-address {
+    width: 100%;
+
+    padding: 12px;
+
+    border-radius: 9px;
+    background: #f4f7fb;
+
+    color: #344054;
+    font-size: 12px;
+
+    text-align: center;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.cz-receive-warning {
+    color: #986a00;
+    font-size: 12px;
+    text-align: center;
+}
+
+/* =========================================
+   Medium desktop / tablet
+   ========================================= */
+
+@media (max-width: 1399.98px) {
+
+    .cz-wallet-dashboard .cz-balance-card {
+        flex-basis: calc((100% - 22px) / 2);
+    }
+
+    .cz-wallet-panel-header {
+        flex-wrap: wrap;
+    }
+
+    .cz-wallet-table-heading,
+    .cz-wallet-table-row {
+        grid-template-columns:
+            minmax(0, 1.8fr)
+            100px
+            minmax(0, 1fr)
+            155px;
+
+        gap: 9px;
+    }
+
+    .cz-wallet-table-heading > div:nth-child(4),
+    .cz-wallet-created {
+        display: none;
+    }
+}
+
+/* =========================================
+   Mobile and tablet wallet list
+   ========================================= */
+
+@media (max-width: 991.98px) {
+
+    .cz-wallet-panel {
+        padding: 14px;
+
+        border: 0;
+        border-radius: 0;
+
+        box-shadow: none;
+    }
+
+    .cz-wallet-table-heading,
+    .cz-wallet-table-row {
+        display: none;
+    }
+
+    .cz-mobile-wallet-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+
+        width: 100%;
+        min-height: 76px;
+
+        padding: 13px 2px;
+
+        border: 0;
+
+        background: #ffffff;
+        color: #17243b;
+
+        text-align: left;
+    }
+
+    .cz-mobile-wallet-info {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 5px;
+
+        flex: 1;
+        min-width: 0;
+    }
+
+    .cz-mobile-wallet-label {
+        max-width: 100%;
+
+        padding: 4px 9px;
+
+        border-radius: 7px;
+        background: #eaf2ff;
+
+        color: #15345f;
+        font-size: 14px;
+        font-weight: 650;
+
+        overflow-wrap: anywhere;
+    }
+
+    .cz-mobile-wallet-balance {
+        color: #17243b;
+        font-size: 13px;
+        font-weight: 500;
+
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+    }
+
+    .cz-mobile-wallet-chevron {
+        flex-shrink: 0;
+        color: #17243b;
+
+        transition: transform 0.15s ease;
+    }
+
+    .cz-mobile-wallet-chevron.expanded {
+        transform: rotate(90deg);
+    }
+
+    .cz-mobile-wallet-details {
+        display: block;
+
+        padding: 14px;
+        margin: 0 0 12px;
+
+        border-radius: 12px;
+        background: #f6f8fc;
+    }
+
+    .cz-mobile-detail-network {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+
+        margin-bottom: 10px;
+
+        color: #667085;
+        font-size: 12px;
+    }
+
+    .cz-mobile-address {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        padding: 10px;
+        margin-bottom: 12px;
+
+        border-radius: 8px;
+        background: #ffffff;
+
+        color: #344054;
+        font-size: 12px;
+    }
+
+    .cz-mobile-address > span {
+        flex: 1;
+        min-width: 0;
+
+        overflow-wrap: anywhere;
+        user-select: all;
+    }
+
+    .cz-mobile-wallet-actions {
+        display: flex;
+        gap: 8px;
+    }
+
+    .cz-mobile-wallet-actions .btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+
+        min-height: 38px;
+
+        font-size: 12px;
+    }
+
+    .cz-hide-wallet {
+        margin-top: 12px;
+        padding: 3px 0;
+
+        border: 0;
+        background: transparent;
+        color: #dc3545;
+
+        font-size: 12px;
+    }
+
+    .cz-wallet-filters {
+        display: none;
+        width: 100%;
+    }
+
+    .cz-wallet-filters.cz-filters-visible {
+        display: flex;
+    }
+
+    .cz-mobile-search-button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+
+        width: 36px;
+        height: 36px;
+
+        padding: 0;
+        border: 0;
+
+        background: transparent;
+        color: #006bff;
+    }
+
+    .cz-search-field {
+        flex: 1;
+    }
+
+    .cz-search-field .form-control {
+        width: 100%;
+    }
+
+    .cz-inline-label-form {
+        margin: 0 0 12px;
+    }
+}
+
+/* =========================================
+   Small mobile screens
+   ========================================= */
+
+@media (max-width: 575.98px) {
+
+    .cz-wallet-dashboard .cz-balances-section {
+        padding: 5px 0 14px;
+    }
+
+    .cz-slider-layout {
+        grid-template-columns: 29px minmax(0, 1fr) 29px;
+        gap: 8px;
+    }
+
+    .cz-slider-arrow {
+        width: 29px;
+        height: 29px;
+    }
+
+    .cz-wallet-dashboard .cz-balance-slider {
+        gap: 12px;
+    }
+
+    .cz-wallet-dashboard .cz-balance-card {
+        flex-basis: 100%;
+        padding: 16px;
+
+        border-radius: 13px;
+    }
+
+    .cz-balance-header {
+        gap: 10px;
+    }
+
+    .cz-balance-header .cz-crypto-icon {
+        width: 38px;
+        height: 38px;
+    }
+
+    .cz-wallet-dashboard .cz-balance-asset {
+        font-size: 15px;
+    }
+
+    .cz-wallet-dashboard .cz-balance-value {
+        margin-top: 10px;
+        font-size: 25px;
+    }
+
+    .cz-wallet-dashboard .cz-balance-network {
+        font-size: 11px;
+    }
+
+    .cz-slider-dots {
+        margin-top: 12px;
+    }
+
+    .cz-main-actions {
+        gap: 8px;
+
+        padding: 12px 0 18px;
+        margin-bottom: 12px;
+    }
+
+    .cz-main-action {
+        flex-direction: column;
+        gap: 7px;
+
+        min-height: 74px;
+        padding: 10px 3px;
+
+        border-radius: 11px;
+
+        font-size: 11px;
+        font-weight: 650;
+    }
+
+    .cz-main-action-primary {
+        background: #eaf2ff;
+        color: #006bff;
+    }
+
+    .cz-main-action-primary:hover {
+        background: #dceaff;
+    }
+
+    .cz-main-action svg {
+        width: 25px;
+        height: 25px;
+    }
+
+    .cz-wallet-panel {
+        padding: 5px 0;
+    }
+
+    .cz-wallet-panel-title h2 {
+        font-size: 20px;
+    }
+
+    .cz-wallet-panel-header {
+        gap: 8px;
+        margin-bottom: 8px;
+    }
+
+    .cz-wallet-count {
+        display: none;
+    }
+
+    .cz-network-filter {
+        width: 120px;
+    }
+
+    .cz-inline-label-controls {
+        flex-wrap: wrap;
+    }
+
+    .cz-inline-label-controls input {
+        flex-basis: 100%;
+    }
+
+    .cz-wallet-dialog {
+        padding: 18px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .cz-wallet-dashboard .cz-balance-slider {
+        scroll-behavior: auto;
+    }
+
+    .cz-mobile-wallet-chevron {
+        transition: none;
+    }
+}
+
+/* Keep exact amounts and labels readable on narrow screens. */
+.cz-wallet-dashboard .cz-balance-value,
+.cz-wallet-dashboard .cz-table-balance,
+.cz-wallet-dashboard .cz-mobile-wallet-balance,
+.cz-wallet-dashboard .cz-wallet-label,
+.cz-wallet-dashboard .cz-mobile-wallet-label { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 360px) {
+    .cz-wallet-dashboard .cz-main-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cz-wallet-dashboard .cz-balance-value { font-size: 20px; }
+    .cz-wallet-dashboard .cz-inline-label-controls { flex-wrap: wrap; }
+}
+
+/* 09C: keep receive dialog usable on narrow and short screens. */
+.cz-receive-dialog { max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; }
+.cz-receive-content { min-width: 0; }
+.cz-receive-qr svg { max-width: 100%; height: auto; }
+.cz-receive-address { overflow-wrap: anywhere; word-break: break-word; }

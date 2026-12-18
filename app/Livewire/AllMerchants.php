@@ -17,18 +17,21 @@ class AllMerchants extends Component
 
     public function loadMerchants()
     {
+        abort_unless(auth()->user()?->hasRole('admin'),403);
         $this->merchants = Merchant::all();
     }
 
 
     public function blockMerchant($id)
     {
+        abort_unless(auth()->user()?->hasRole('admin'),403);
         $merchant = Merchant::findOrFail($id);
+        if ($merchant->status === MerchantStatusEnum::DELETED->value) return;
 
         if ($merchant->status !== MerchantStatusEnum::BLOCKED->value && $merchant->status !== MerchantStatusEnum::DELETED->value)
             $merchant->status = MerchantStatusEnum::BLOCKED->value;
         else
-            $merchant->status = MerchantStatusEnum::PAID->value;
+            $merchant->status = MerchantStatusEnum::UNPAID->value;
 
         $merchant->save();
 
@@ -37,7 +40,9 @@ class AllMerchants extends Component
 
     public function paidStatus($id)
     {
+        abort_unless(auth()->user()?->hasRole('admin'),403);
         $merchant = Merchant::findOrFail($id);
+        if ($merchant->status === MerchantStatusEnum::DELETED->value) return;
 
         if (in_array($merchant->status, [
             MerchantStatusEnum::DELETED->value,

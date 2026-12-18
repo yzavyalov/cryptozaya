@@ -10,12 +10,12 @@ export async function walletRoutes(app) {
                 data: wallet
             };
         } catch (error) {
-            request.log.error(error);
+            request.log.error("Wallet creation failed");
             reply.code(500);
 
             return {
                 ok: false,
-                error: error.message
+                error: "Wallet creation failed"
             };
         }
     });

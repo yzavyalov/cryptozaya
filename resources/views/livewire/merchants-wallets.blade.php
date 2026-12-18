@@ -84,7 +84,7 @@
                             <th>Address</th>
                             <th>Type</th>
                             <th>Network</th>
-                            <th>TRX</th>
+                            <th>TRX / ETH</th>
                             <th>USDT</th>
                             <th>USDC</th>
                             <th>Created</th>
@@ -110,11 +110,11 @@
                                 <td>
                                     @if(($wallet['status'] ?? null) == 3)
                                         <span class="badge bg-warning text-dark px-3 py-2">
-                                            💸 Withdraw
+                                            🏦 Main
                                         </span>
                                     @elseif(($wallet['status'] ?? null) == 2)
                                         <span class="badge bg-success px-3 py-2">
-                                            🏦 Main
+                                            💸 Withdraw
                                         </span>
                                     @endif
                                 </td>
@@ -129,7 +129,7 @@
                                     @if(!empty($wallet['balances']['error']))
                                         <span class="text-danger">{{ $wallet['balances']['error'] }}</span>
                                     @else
-                                        {{ $wallet['balances']['TRX'] ?? '—' }}
+                                        {{ $wallet['balances'][$wallet['network'] === 'ethereum' ? 'ETH' : 'TRX'] ?? '—' }}
                                     @endif
                                 </td>
 

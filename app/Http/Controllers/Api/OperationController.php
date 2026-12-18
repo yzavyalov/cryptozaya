@@ -3,229 +3,56 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Http\Enums\BlockChainEnum;
-use App\Http\Enums\MerchantTransactionStatusEnum;
-use App\Http\Enums\MerchantTypeTransactionEnum;
 use App\Http\Requests\Api\DepositRequest;
 use App\Http\Requests\Api\ExchangeRequest;
 use App\Http\Requests\Api\WithdrawRequest;
-use App\Services\Operations\AmountRoundingService;
-use App\Services\Operations\CurrencyService;
-use App\Services\Operations\MerchantWallet\MerchantTransactionService;
-use App\Services\Operations\MerchantWallet\MerchantWalletService;
+use App\Services\Operations\MerchantDepositService;
+use App\Services\Operations\MerchantWithdrawalService;
 use App\Services\Tron\ExchangeTronCoinGekoService;
-use App\Services\Tron\TronService;
-use Illuminate\Support\Facades\Log;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
-use App\Exceptions\TronSendMoneyException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class OperationController extends Controller
 {
-    public function __construct(MerchantWalletService $merchantWalletService,
-                                MerchantTransactionService $merchantTransactionService,
-                                ExchangeTronCoinGekoService $exchangeTronCoinGekoService,
-                                TronService $tronService,
-                                AmountRoundingService $amountRoundingService)
+    public function deposit(DepositRequest $request, MerchantDepositService $service)
     {
-        $this->merchantWalletService = $merchantWalletService;
-
-        $this->merchantTransactionService = $merchantTransactionService;
-
-        $this->exchangeTronCoinGekoService = $exchangeTronCoinGekoService;
-
-        $this->tronService = $tronService;
-
-        $this->amountRoundingService = $amountRoundingService;
+        return $service->create($request->attributes->get('merchant'), $request->validated());
     }
-    public function deposit(DepositRequest $request)
+
+    public function withdraw(WithdrawRequest $request, MerchantWithdrawalService $service)
     {
-        $validated = $request->validated();
+        return $service->withdraw($request->attributes->get('merchant'), $request->validated());
+    }
 
-        $validated['merchant_id'] = $request->attributes->get('merchant')->id;
+    public function exchange(ExchangeRequest $request, ExchangeTronCoinGekoService $service)
+    {
+        $validated=$request->validated();
+        return $service->getExchangeRate($validated['from'],$validated['to']);
+    }
 
-        if (isset($validated['currency_to']) && !empty($validated['currency_to']))
-        {
-            $validated['amount'] = $validated['amount'] * $this->exchangeTronCoinGekoService->getExchangeRate($validated['currency'], $validated['currency_to']);
+    public function withdrawalStatus(Request $request,string $id)
+    {
+        $row=DB::table('outgoing_transfer_attempts')
+            ->where('merchant_id',$request->attributes->get('merchant')->id)
+            ->where('source','merchant_api')->where('id',$id)->first();
+        if (!$row) return response()->json(['code'=>'NOT_FOUND'],404);
+        return response()->json(['operation_id'=>$row->id,'status'=>$row->status,'txHash'=>$row->tx_hash]);
+    }
 
-            $validated['currency'] = $validated['currency_to'];
-        }
-
-        $wallet = $this->merchantWalletService->create($validated);
-
-        $amount = $this->amountRoundingService->rounding($validated['amount']);
-
-        $this->merchantTransactionService->create($validated['merchant_id'],
-                                                  MerchantTypeTransactionEnum::deposit->value,
-                                                  MerchantTransactionStatusEnum::created->value,
-                                                   CurrencyService::blockchain($validated['currency']),
-                                          null,
-                                                    $wallet['number'],
-                                                    $validated['user_id'],
-                                                    $validated['transaction_id'],
-                                                    $amount,
-                                                    CurrencyService::tronToken($validated['currency']),
-        );
-
+    public function depositStatus(Request $request,string $id)
+    {
+        $merchantId=$request->attributes->get('merchant')->id;
+        $row=DB::table('merchant_deposit_requests as r')
+            ->join('merchant_transactions as t','t.id','=','r.merchant_transaction_id')
+            ->join('currencies as c','c.id','=','t.currency_id')
+            ->where('r.merchant_id',$merchantId)->where('t.merchant_id',$merchantId)
+            ->where('t.type_transactions',1)->where('t.id',$id)
+            ->select('t.id','t.merchant_system_transaction_id','t.merchant_system_user_id','t.network','c.name as currency','t.sum','t.wallet_to','t.status')->first();
+        if (!$row) return response()->json(['code'=>'NOT_FOUND'],404);
         return response()->json([
-            'address' => $wallet['number'],
-            'qr' => (string) QrCode::generate($wallet['number']),
-            'user_id' => $validated['user_id'],
-            'transaction_id' => $validated['transaction_id'],
-            'token' => $validated['currency'],
-            'amount' => $amount,
-            'currency' => $validated['currency_to'] ?? $validated['currency'],
+            'operation_id'=>$row->id,'status'=>(int)$row->status,'address'=>$row->wallet_to,
+            'transaction_id'=>$row->merchant_system_transaction_id,'user_id'=>(string)$row->merchant_system_user_id,
+            'network'=>$row->network,'currency'=>$row->currency,'amount'=>(string)$row->sum,
         ]);
-
-        //делаем запрос на создание кошелька и возвращаем кошелек, сумму, юзера, и транзакцию и qr-код
-    }
-
-    public function withdraw(WithdrawRequest $request)
-    {
-        $validated = $request->validated();
-
-        if (isset($validated['currency_to']) && !empty($validated['currency_to'])) {
-            $validated['amount'] = $validated['amount'] *
-                $this->exchangeTronCoinGekoService->getExchangeRate(
-                    $validated['currency'],
-                    $validated['currency_to']
-                );
-
-            $validated['currency'] = $validated['currency_to'];
-        }
-
-        $merchant = $request->attributes->get('merchant');
-
-        $merchantWallet = $this->merchantWalletService->selectMerchantWalletForWithdraw(
-            $merchant,
-            $validated['amount'],
-            $validated['currency']
-        );
-
-        if ($merchantWallet === null) {
-            return response()->json(['error' => 'Not enough balance'], 400);
-        }
-
-        $network = CurrencyService::blockchain($validated['currency']);
-
-        $service = match ($network) {
-            'tron' => $this->merchantWalletService->tronService,
-            'ethereum' => $this->merchantWalletService->ethereumService,
-            default => null,
-        };
-
-        if ($service === null) {
-            return response()->json([
-                'status' => 'error',
-                'code' => 'UNSUPPORTED_NETWORK',
-                'message' => 'Unsupported blockchain network',
-            ], 422);
-        }
-
-        $merchantTransaction = $this->merchantTransactionService->create(
-            $merchant->id,
-            MerchantTypeTransactionEnum::withdraw->value,
-            MerchantTransactionStatusEnum::created->value,
-            $network,
-            $merchantWallet->number,
-            $validated['address'],
-            $validated['user_id'],
-            $validated['transaction_id'],
-            $validated['amount'],
-            CurrencyService::tronToken($validated['currency'])
-        );
-
-        try {
-            $result = $service->send(
-                CurrencyService::curencyForTronBlockchain($validated['currency']),
-                $merchantWallet->private_key,
-                $validated['address'],
-                $validated['amount']
-            );
-
-            Log::info('Withdraw response', ['tx' => $result]);
-
-            if (!empty($result['code']) && $result['code'] !== 'SUCCESS') {
-                $merchantTransaction->update([
-                    'status' => MerchantTransactionStatusEnum::canceled,
-                ]);
-
-                $message = $result['message'] ?? 'Transaction failed';
-
-                if ($this->isHex($message)) {
-                    $decodedMessage = hex2bin($message);
-                    if ($decodedMessage !== false) {
-                        $message = $decodedMessage;
-                    }
-                }
-
-                return response()->json([
-                    'status' => 'error',
-                    'code' => $result['code'],
-                    'message' => $message,
-                    'txHash' => $result['txid'] ?? null,
-                ], 422);
-            }
-
-            $txHash = $result['data']['txHash'] ?? $result['txid'] ?? null;
-
-            if (!$txHash) {
-                $merchantTransaction->update([
-                    'status' => MerchantTransactionStatusEnum::canceled->value,
-                ]);
-
-                return response()->json([
-                    'status' => 'error',
-                    'code' => 'INVALID_TRON_RESPONSE',
-                    'message' => 'Transaction response does not contain tx hash',
-                ], 422);
-            }
-
-            $merchantTransaction->update([
-                'status' => MerchantTransactionStatusEnum::successful,
-            ]);
-
-            return response()->json([
-                'status' => 'ok',
-                'txHash' => $txHash,
-            ]);
-
-        } catch (TronSendMoneyException $e) {
-            $merchantTransaction->update([
-                'status' => MerchantTransactionStatusEnum::canceled,
-            ]);
-
-            return response()->json([
-                'status' => 'error',
-                'code' => $e->getCodeName(),
-                'message' => $e->getMessage(),
-            ], 422);
-        } catch (\Throwable $e) {
-            $merchantTransaction->update([
-                'status' => MerchantTransactionStatusEnum::canceled,
-            ]);
-
-            Log::error('Withdraw failed', [
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
-
-            return response()->json([
-                'status' => 'error',
-                'code' => 'INTERNAL_ERROR',
-                'message' => 'Internal server error',
-            ], 500);
-        }
-    }
-
-    private function isHex(string $value): bool
-    {
-        return ctype_xdigit($value) && strlen($value) % 2 === 0;
-    }
-
-    public function exchange(ExchangeRequest $request)
-    {
-        $validated = $request->validated();
-
-        return $this->exchangeTronCoinGekoService->getExchangeRate($validated['from'], $validated['to']);
     }
 }

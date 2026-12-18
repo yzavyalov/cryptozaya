@@ -1,110 +1,27 @@
 <?php
-
 namespace App\Services\Operations;
 
-use App\Http\Enums\MerchantTransactionStatusEnum;
-use App\Http\Enums\MerchantTypeTransactionEnum;
-use App\Models\Merchanttransaction;
-use App\Models\MerchantWallet;
-use App\Models\Wallet;
-use App\Services\Operations\MerchantWallet\MerchantTransactionService;
-use App\Services\Operations\MerchantWallet\MerchantWebhookService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class CryptoWebhookService
 {
-    public function __construct(
-        protected TransactionService $transactionService,
-        protected MerchantTransactionService $merchantTransactionService,
-        protected MerchantWebhookService $merchantWebHookService,
-        protected AmountRoundingService $amountRoundingService,
-    ) {}
-
     public function handle(Request $request, string $network)
     {
-        $raw = $request->getContent();
-
-        $data = json_decode($raw, true);
-
-        if (!$data) {
-            return response()->json(['error' => 'Invalid JSON'], 400);
-        }
-
-        $validated = Validator::make($data, [
-            'txid'   => 'required|string|max:100',
-            'type'   => 'required|string',
-            'from'   => 'required|string|max:100',
-            'to'     => 'required|string|max:100',
-            'amount' => 'required|numeric|min:0.000001',
-            'block'  => 'required|integer|min:0',
-        ])->validate();
-
-        $wallet = Wallet::query()
-            ->where('number', $validated['to'])
-            ->first();
-
-        $merchantWallet = MerchantWallet::query()
-            ->where('number', $validated['to'])
-            ->first();
-
-        if (!$wallet && !$merchantWallet) {
-            return response()->json(['ignored' => true]);
-        }
-
-        $currency = CurrencyService::tronToken($validated['type']);
-
-        $amount = $this->amountRoundingService->rounding($validated['amount']);
-
-        if ($merchantWallet) {
-            $merchantTransaction = Merchanttransaction::query()
-                ->where('wallet_to', $validated['to'])
-                ->where('sum', $amount)
-                ->where('status', MerchantTransactionStatusEnum::created->value)
-                ->first();
-
-            if ($merchantTransaction) {
-                $merchantTransaction->update([
-                    'status' => MerchantTransactionStatusEnum::successful->value,
-                ]);
-            } else {
-                $merchantTransaction = Merchanttransaction::query()
-                    ->where('wallet_to', $validated['to'])
-                    ->where('sum', $amount)
-                    ->where('status', MerchantTransactionStatusEnum::toMainWallet->value)
-                    ->first();
-
-                if ($merchantTransaction) {
-                    $merchantTransaction->update([
-                        'status' => MerchantTransactionStatusEnum::paid->value,
-                    ]);
-                } else {
-                    $merchantTransaction = $this->merchantTransactionService->create(
-                        $merchantWallet->merchant_id,
-                        MerchantTypeTransactionEnum::deposit->value,
-                        MerchantTransactionStatusEnum::withoutInitialization->value,
-                        $network,
-                        $validated['from'],
-                        $validated['to'],
-                        $merchantWallet->merchant_user_id,
-                        $merchantWallet->merchant_transaction_id,
-                        $amount,
-                        $currency
-                    );
-                }
-            }
-
-            $merchant = $merchantWallet->merchant;
-
-            if (!empty($merchant->cburl)) {
-                $this->merchantWebHookService->sendWebhook(
-                    $merchant,
-                    $merchantTransaction?->fresh()?->toArray()
-                );
-            }
-        }
-
-        return response()->json(['ok' => true]);
+        $data=json_decode($request->getContent(),true);
+        if (!is_array($data)) return response()->json(['error'=>'Invalid JSON'],400);
+        // Fail closed until scanners provide indexed, block-bound observations.
+        $tokens=$network==='ethereum' ? ['USDT'=>config('services.ethereum.tokens.usdt'),'USDC'=>config('services.ethereum.tokens.usdc')] : ['USDT'=>'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'];
+        try { $row=IncomingTransferPayload::normalize($network,$data,$tokens); }
+        catch (InvalidArgumentException) { return response()->json(['error'=>'Invalid or unsupported observation'],422); }
+        return DB::transaction(function () use ($row) {
+            $identity=array_intersect_key($row,array_flip(['network','tx_hash','event_key']));
+            // Atomic upsert; on conflict leave the original observation untouched.
+            DB::table('incoming_transfer_events')->upsert([$row+['status'=>'observed','created_at'=>now(),'updated_at'=>now()]],array_keys($identity),['event_key']);
+            $saved=DB::table('incoming_transfer_events')->where($identity)->lockForUpdate()->first();
+            if (!$saved || !hash_equals($saved->payload_hash,$row['payload_hash'])) return response()->json(['error'=>'Conflicting observation'],409);
+            return response()->json(['ok'=>true,'event_id'=>$saved->id,'status'=>$saved->status,'credited'=>false]);
+        },3);
     }
-
 }

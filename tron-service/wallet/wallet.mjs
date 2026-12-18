@@ -2,6 +2,7 @@ import { getTronWeb } from "../shared/tronWebClient.mjs";
 import { encryptPrivateKey } from "../signer/crypto.mjs";
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "node:url";
 import { TOKENS } from "../shared/tokens.mjs";
 
 const TRC20_ABI = [
@@ -14,7 +15,7 @@ const TRC20_ABI = [
     },
 ];
 
-const __dirname = path.dirname(new URL(import.meta.url).pathname);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const logFile = path.resolve(__dirname, "../wallet_token.log");
 
 function logToFile(...args) {
@@ -45,7 +46,7 @@ export async function createWallet() {
             encrypted_private_key: encryptPrivateKey(account.privateKey)
         };
 
-        logToFile("Created wallet:", wallet);
+        logToFile("Created wallet:", { address: wallet.address });
         logToFile("=== createWallet END ===\n");
         return wallet;
     } catch (err) {

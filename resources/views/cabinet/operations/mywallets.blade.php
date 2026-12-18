@@ -1,9 +1,11 @@
 @extends('cabinet.layout.template')
 
+@section('title', 'My wallets | CryptoZaYa')
+
+@section('page-title', 'My wallets')
+
 @section('content')
-    <div>
-        <div class="container mt-4">
-           @livewire('mywallets')
-        </div>
-    </div>
+
+    @livewire('mywallets')
+
 @endsection

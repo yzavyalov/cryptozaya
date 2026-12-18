@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import { assertTronSender, submissionResult } from "./tron-service/signer/submission.mjs";
+import { assertEthereumSender } from "./eth-gateway/src/lib/sender.mjs";
+const t="TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+const eth="0x"+"ab".repeat(20);
+const hash="ab".repeat(32);
+assert.doesNotThrow(()=>assertTronSender(t,t));
+assert.throws(()=>assertTronSender(t.toLowerCase(),t));
+assert.throws(()=>assertTronSender(undefined,t));
+assert.doesNotThrow(()=>assertEthereumSender(eth,"0x"+eth.slice(2).toUpperCase()));
+assert.throws(()=>assertEthereumSender(eth,"0x"+"cd".repeat(20)));
+assert.throws(()=>assertEthereumSender(undefined,eth));
+assert.throws(()=>assertEthereumSender("0x"+"0".repeat(40),"0x"+"0".repeat(40)));
+assert.deepEqual(submissionResult("TRX",{result:true,transaction:{txID:hash}}),{code:"SUCCESS",txid:hash,status:"submitted"});
+assert.deepEqual(submissionResult("USDT",hash),{code:"SUCCESS",txid:hash,status:"submitted"});
+assert.throws(()=>submissionResult("TRX",{result:false,transaction:{txID:hash}}));
+assert.throws(()=>submissionResult("USDT",{txid:hash}));
+console.log("PASS: sender identity, TRON case sensitivity, ETH normalization, valid submission and uncertain response");

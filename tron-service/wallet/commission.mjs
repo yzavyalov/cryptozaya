@@ -1,9 +1,10 @@
 import path from "path";
+import { fileURLToPath } from "node:url";
 import fs from "fs";
 import { TOKENS } from "../shared/tokens.mjs";
 import { getTronWeb } from "../shared/tronWebClient.mjs";
 
-const __dirname = path.dirname(new URL(import.meta.url).pathname);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const logFile = path.resolve(__dirname, "../comission_token.log");
 
 function logToFile(...args) {

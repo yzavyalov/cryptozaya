@@ -20,6 +20,7 @@ class WalletService
     public function createWallet($blockchain, $address, $hex=null, $publickey = null,$privatkey = null,$userId = null)
     {
         $userId = $userId ?? Auth::id();
+        if (!$userId) throw new \RuntimeException('Wallet owner required.');
 
         $existing = Wallet::where('network', $blockchain)
             ->where('number', $address)
@@ -27,6 +28,7 @@ class WalletService
 
         if ($existing)
         {
+            if ((int)$existing->user_id !== (int)$userId) throw new \RuntimeException('Wallet ownership conflict.');
             return $existing;
         }
 
@@ -44,6 +46,7 @@ class WalletService
     public function checkUserWallet($blockchain, $userId = null)
     {
         $userId = $userId ?? Auth::id();
+        if (!$userId) throw new \RuntimeException('Wallet owner required.');
 
         $wallets = Wallet::where('user_id', $userId)
             ->where('network', $blockchain)

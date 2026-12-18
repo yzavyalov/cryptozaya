@@ -29,7 +29,7 @@ export async function transactionRoutes(app) {
             };
 
         } catch (error) {
-            request.log.error(error);
+            request.log.error("Blockchain request failed");
             reply.code(400);
 
             return {
@@ -90,7 +90,7 @@ export async function transactionRoutes(app) {
             };
 
         } catch (error) {
-            request.log.error(error);
+            request.log.error("Blockchain request failed");
             reply.code(400);
 
             return {
@@ -149,17 +149,7 @@ export async function transactionRoutes(app) {
                 };
             }
 
-            let gasLimit;
-
-            // Нативный ETH
-            if (
-                (!data || data === "0x") &&
-                tx.value !== undefined
-            ) {
-                gasLimit = 21000n;
-            } else {
-                gasLimit = await provider.estimateGas(tx);
-            }
+            const gasLimit = await provider.estimateGas(tx);
 
             const estimatedFee = gasLimit * maxFeePerGas;
 

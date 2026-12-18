@@ -21,45 +21,6 @@ class WithdrawDepositPreparationService
 
     public function buildWithdrawPlan(int $walletId): WithdrawPlanDto
     {
-        try {
-            $merchantMainWallet = MerchantWallet::query()->findOrFail($walletId);
-            $merchant = $merchantMainWallet->merchant;
-
-            $deposits = $merchant->transactions()
-                ->where('type_transactions', MerchantTypeTransactionEnum::deposit->value)
-                ->whereIn('status', [
-                    MerchantTransactionStatusEnum::successful->value,
-                    MerchantTransactionStatusEnum::withoutInitialization->value,
-                ])
-                ->orderBy('id')
-                ->get();
-
-            Log::info('Withdraw grouped deposits fetched', [
-                'merchant_id' => $merchant->id ?? null,
-                'count' => $deposits->count(),
-            ]);
-
-            if ($deposits->isEmpty()) {
-                return WithdrawPlanDto::error('We didn\'t find deposits');
-            }
-
-            return $this->withdrawFromDepositsTronService->depositsPlan(
-                $deposits,
-                $merchantMainWallet
-            );
-        } catch (ModelNotFoundException $e) {
-            Log::warning('Withdraw aborted: main wallet not found', [
-                'wallet_id' => $walletId,
-            ]);
-
-            return WithdrawPlanDto::error('Main wallet not found');
-        } catch (Throwable $e) {
-            Log::error('Withdraw plan build failed', [
-                'wallet_id' => $walletId,
-                'message' => $e->getMessage(),
-            ]);
-
-            return WithdrawPlanDto::error($e->getMessage());
-        }
+        return WithdrawPlanDto::error('Legacy collection disabled.');
     }
 }

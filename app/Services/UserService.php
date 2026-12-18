@@ -18,7 +18,7 @@ class UserService
         $user = User::create([
             'name' => $name,
             'email' => $email,
-            'password' => Hash::make('password'),
+            'password' => Hash::make(\Illuminate\Support\Str::random(64)),
         ]);
 
         $user->assignRole('user');

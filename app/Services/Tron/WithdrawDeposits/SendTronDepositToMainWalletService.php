@@ -14,22 +14,6 @@ class SendTronDepositToMainWalletService
     }
     public function send(array $balance, string $merchantMainWallet, string $depositWallet): void
     {
-        $privateKey = MerchantWalletService::getPrivateKey($depositWallet);
-
-        $map = [
-            'TRX_balance' => 'TRX',
-            'USDT_balance' => 'USDT',
-            'USDC_balance' => 'USDC',
-        ];
-
-        foreach ($map as $balanceKey => $currency) {
-            $amount = (float) ($balance[$balanceKey] ?? 0);
-
-            if ($amount <= 0) {
-                continue;
-            }
-
-            $this->tronService->send($currency, $privateKey, $merchantMainWallet, $amount);
-        }
+        throw new \RuntimeException('Legacy deposit collection disabled.');
     }
 }

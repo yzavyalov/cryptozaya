@@ -4,17 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Models\Wallet;
-use App\Services\Tron\TronDepositMonitorService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class OperationController extends Controller
 {
-    public function __construct(TronDepositMonitorService $depositMonitorService)
-    {
-        $this->depositMonitorService = $depositMonitorService;
-    }
-
     public function index()
     {
         return view('cabinet.operations.index');
@@ -48,16 +42,6 @@ class OperationController extends Controller
 
     public function checkTransactions()
     {
-        $user = Auth::user();
-
-        $wallets = $user->wallets()->get();
-
-        foreach ($wallets as $wallet)
-        {
-            $check = $this->depositMonitorService->scanWallet($wallet);
-
-            dd($check);
-
-        }
+        abort(410,'Legacy operation disabled');
     }
 }

@@ -24,7 +24,7 @@ export async function createWallet() {
 
         return wallet;
     } catch (err) {
-        logToFile("createWallet error:", err.message || err);
+        logToFile("Wallet creation failed");
         throw err;
     }
 }

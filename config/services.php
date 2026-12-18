@@ -45,7 +45,15 @@ return [
         'key' => env('EXCHANGE_SERVICE_API_KEY'),
     ],
 
+    'tron' => [
+        'grid_key' => env('TRON_GRID_KEY'),
+        'url' => env('TRON_SERVICE_URL'),
+        'secret' => env('TRON_SERVICE_SECRET'),
+        'webhook_secret' => env('TRON_WEBHOOK_SECRET'),
+    ],
+
     'ethereum' => [
+        'webhook_secret' => env('ETH_WEBHOOK_SECRET'),
         'url' => env('ETH_SERVICE_URL'),
         'secret' => env('ETH_SERVICE_SECRET'),
 

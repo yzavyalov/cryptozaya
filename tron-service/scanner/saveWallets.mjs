@@ -1,12 +1,13 @@
 // scanner/saveWallets.js
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "node:url";
 import https from "https";
 import http from "http";
 import dotenv from "dotenv";
-import crypto from "crypto";
+import { signedHeaders } from "../shared/internalHmac.mjs";
 
-const __dirname = path.dirname(new URL(import.meta.url).pathname);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
 const APP_URL = process.env.APP_URL;
@@ -18,11 +19,6 @@ const WALLETS_URL = `${APP_URL}/api/internal/tron-wallets`;
 const FILE_PATH = path.resolve("./tron_wallets.json");
 const LOG_FILE = path.resolve("./scan_logs.log");
 
-const payload = ''; // GET → пустое тело
-const signature = crypto
-    .createHmac('sha256', process.env.WEBHOOK_SECRET)
-    .update(payload)
-    .digest('hex');
 
 // -----------------------------
 // LOGGING
@@ -59,9 +55,7 @@ function fetchWallets() {
         logToFile("Fetching wallets from:", WALLETS_URL);
 
         lib.get(WALLETS_URL, {
-            headers: {
-                'X-Signature': signature,
-            },
+            headers: signedHeaders(process.env.TRON_WEBHOOK_SECRET, "GET", WALLETS_URL),
         }, res => {
             let data = "";
             logToFile("res.statusCode:", res.statusCode);

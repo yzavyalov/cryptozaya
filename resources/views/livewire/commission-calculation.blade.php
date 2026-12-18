@@ -1,108 +1,27 @@
-<div>
-    <h3 class="m-3">Commission Calculation</h3>
-
-    @if (session()->has('error'))
-        <div class="alert alert-danger mx-3 mb-3">
-            {{ session('error') }}
-        </div>
-    @endif
-
-    <div class="card shadow-sm p-3 w-100">
-        <form wire:submit.prevent="recalculate">
-            <div class="row g-3 mb-3">
-                <div class="col-md-6">
-                    <label class="form-label">From Wallet</label>
-                    <input
-                        wire:model.defer="from"
-                        type="text"
-                        class="form-control"
-                        placeholder="Sender address"
-                    >
-                </div>
-
-                <div class="col-md-6">
-                    <label class="form-label">To Wallet</label>
-                    <input
-                        wire:model.defer="to"
-                        type="text"
-                        class="form-control"
-                        placeholder="Recipient address"
-                    >
-                </div>
+<div class="container py-3" style="max-width:860px;min-width:0">
+    <h3 class="h4 mb-3">Network fee calculator</h3>
+    <div class="card p-3 p-md-4">
+        <form wire:submit="recalculate">
+            <div class="row g-3">
+                <label class="col-12 col-md-6">Network<select wire:model.live="blockchain" class="form-select"><option value="">Select network</option><option value="ethereum">Ethereum</option><option value="tron">TRON</option></select></label>
+                <label class="col-12 col-md-6">Asset<select wire:model.live="currency" class="form-select"><option value="">Select asset</option>@foreach($this->filteredCurrencies as $c)<option value="{{ $c->id }}">{{ $c->name }}</option>@endforeach</select></label>
+                <label class="col-12">Sender address<input wire:model.blur="from" class="form-control" maxlength="42" autocomplete="off"></label>
+                <label class="col-12">Recipient address<input wire:model.blur="to" class="form-control" maxlength="42" autocomplete="off"></label>
+                <label class="col-12">Amount<input wire:model.blur="amount" class="form-control" inputmode="decimal" maxlength="37" placeholder="0.00"></label>
             </div>
-
-            <div class="row g-3 mb-3">
-                <div class="col-md-4">
-                    <label class="form-label">Amount</label>
-                    <input
-                        wire:model.defer="amount"
-                        type="number"
-                        step="any"
-                        min="0"
-                        class="form-control"
-                        placeholder="Amount"
-                    >
-                </div>
-
-                <div class="col-12 col-md-4">
-                    <label class="form-label fw-semibold">Blockchain</label>
-                    <select wire:model.live="blockchain" class="form-select @error('blockchain') is-invalid @enderror">
-                        <option value="">Select blockchain</option>
-                        @foreach(\App\Http\Enums\BlockChainEnum::cases() as $chain)
-                            <option value="{{ $chain->label() }}">{{ $chain->label() }}</option>
-                        @endforeach
-                    </select>
-                    @error('blockchain') <div class="text-danger small">{{ $message }}</div> @enderror
-                </div>
-
-                <div class="col-md-4">
-                    <label class="form-label">Currency</label>
-                    <select wire:model="currency" class="form-select @error('currency') is-invalid @enderror">
-                        <option value="">Select currency</option>
-                        @foreach($this->filteredCurrencies as $cur)
-                            <option value="{{ $cur->id }}">{{ $cur->name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
-
-            @if($totalAmount !== null)
-                <div class="table-responsive mb-3">
-                    <table class="table table-sm table-bordered mb-0">
-                        <tbody>
-                        <tr>
-                            <th>Network Fee</th>
-                            <td class="text-end">
-                                {{ number_format((float) $networkFee, 6) }} {{ $feeCurrency }}
-                            </td>
-                        </tr>
-                        <tr>
-                            <th>Service Fee</th>
-                            <td class="text-end">
-                                {{ number_format((float) $serviceFee, 6) }} {{ $feeCurrency }}
-                            </td>
-                        </tr>
-                        <tr class="table-success">
-                            <th>Total Fee</th>
-                            <td class="text-end fw-bold">
-                                {{ number_format((float) $totalAmount, 6) }} {{ $feeCurrency }}
-                            </td>
-                        </tr>
-                        </tbody>
-                    </table>
+            @if($errors->any())<div class="alert alert-danger mt-3">{{ $errors->first() }}</div>@endif
+            @if($quote)
+                <div class="border rounded p-3 mt-3 text-break" role="status">
+                    <div>Transfer: <strong>{{ $quote['amount'] }} {{ $quote['asset'] }}</strong></div>
+                    <div>{{ $quote['kind'] }}: <strong>{{ $quote['fee'] }} {{ $quote['native'] }}</strong></div>
+                    <div>Native funds required: <strong>{{ $quote['native_required'] }} {{ $quote['native'] }}</strong></div>
+                    <div>Asset balance: {{ $quote['asset_balance'] }} {{ $quote['asset'] }}</div>
+                    <div>Native balance: {{ $quote['native_balance'] }} {{ $quote['native'] }}</div>
+                    <div class="{{ $quote['sufficient']?'text-success':'text-danger' }}">{{ $quote['sufficient']?'Funds sufficient at quote time':'Insufficient amount or fee balance' }}</div>
+                    <div class="small text-secondary mt-2">Read-only estimate. TRON reserves are conservative; actual costs may differ. No separate service fee is charged by this calculator.</div>
                 </div>
             @endif
-
-            <div class="d-flex justify-content-end">
-                <button
-                    type="submit"
-                    class="btn btn-primary"
-                    wire:loading.attr="disabled"
-                >
-                    <span wire:loading.remove>Calculate</span>
-                    <span wire:loading>Calculating…</span>
-                </button>
-            </div>
+            <button type="submit" class="btn btn-primary w-100 mt-3" wire:loading.attr="disabled"><span wire:loading.remove>Calculate</span><span wire:loading>Calculating…</span></button>
         </form>
     </div>
 </div>

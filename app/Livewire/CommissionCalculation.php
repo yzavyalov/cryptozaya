@@ -3,190 +3,56 @@
 namespace App\Livewire;
 
 use App\Models\Currency;
-use App\Services\Ethereum\EthereumService;
 use App\Services\Operations\CurrencyService;
-use App\Services\Tron\TronService;
-use Illuminate\Support\Facades\Log;
+use App\Services\Operations\OutgoingPreflight;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class CommissionCalculation extends Component
 {
-    public $currencies;
+    public string $blockchain = '';
+    public string $currency = '';
+    public string $amount = '';
+    public string $from = '';
+    public string $to = '';
+    #[Locked]
+    public ?array $quote = null;
 
-    public $blockchain;
-    public $currency;
-    public $amount;
-    public $from;
-    public $to;
-
-    public $networkFee;
-    public $serviceFee;
-    public $totalAmount;
-    public $feeCurrency = null;
-
-    public bool $loading = false;
-
-    public function mount()
+    public function recalculate(): void
     {
-        $this->currencies = Currency::all();
-    }
-
-    public function recalculate()
-    {
-        if ($this->loading) {
+        abort_unless(Auth::check() && (int)session()->get('security_verified_user_id') === (int)Auth::id(),403);
+        $this->quote = null;
+        $this->resetErrorBag();
+        $this->validate([
+            'blockchain'=>'required|in:tron,ethereum','currency'=>'required|integer',
+            'amount'=>'required|string|max:37','from'=>'required|string|max:42','to'=>'required|string|max:42',
+        ]);
+        $key='commission-quote:'.Auth::id();
+        if (!RateLimiter::attempt($key,12,fn()=>true,60)) {
+            $this->addError('quote','Too many requests. Try again shortly.');
             return;
         }
-
-        $this->resetCalculation();
-
-        if (
-            !$this->blockchain ||
-            !$this->currency ||
-            !$this->amount ||
-            $this->amount <= 0 ||
-            !$this->from ||
-            !$this->to
-        ) {
-            session()->flash('error', 'Please fill in all required fields.');
-            return;
-        }
-
-        $this->loading = true;
-
         try {
-            switch (strtolower((string) $this->blockchain)) {
-                case 'tron':
-                    $this->calculateTronFee();
-                    break;
-
-                case 'ethereum':
-                case 'eth':
-                    $this->calculateEthereumFee();
-                    break;
-
-                default:
-                    session()->flash('error', 'Unsupported blockchain.');
-                    $this->resetCalculation();
-                    return;
-            }
-        } catch (\Throwable $e) {
-            Log::error('FEE CALCULATION ERROR', [
-                'blockchain' => $this->blockchain,
-                'currency' => CurrencyService::tronDBNameToken($this->currency),
-                'amount' => $this->amount,
-                'from' => $this->from,
-                'to' => $this->to,
-                'message' => $e->getMessage(),
-            ]);
-
-            session()->flash('error', 'Failed to calculate commission.');
-            $this->resetCalculation();
-        } finally {
-            $this->loading = false;
+            $currency=Currency::where('network',$this->blockchain)->find((int)$this->currency);
+            if (!$currency) throw new \RuntimeException('Currency mismatch');
+            $asset=CurrencyService::curencyForTronBlockchain($currency->name);
+            $this->quote=app(OutgoingPreflight::class)->quote($this->blockchain,$asset??'',trim($this->from),trim($this->to),trim($this->amount));
+        } catch (\Throwable) {
+            $this->addError('quote','Fee unavailable. Check addresses, amount, balance and network.');
         }
     }
 
-    public function updatedBlockchain()
+    public function updated($property): void
     {
-        $this->currency = null;
-        $this->resetCalculation();
+        if ($property==='blockchain') $this->currency='';
+        if (in_array($property,['blockchain','currency','amount','from','to'],true)) $this->quote=null;
     }
 
     public function getFilteredCurrenciesProperty()
     {
-        if (!$this->blockchain) {
-            return collect();
-        }
-
-        return $this->currencies->filter(function ($currency) {
-            return strtolower((string) $currency->network) === strtolower((string) $this->blockchain);
-        });
-    }
-
-    protected function calculateTronFee(): void
-    {
-        Log::info('START TRON FEE CALCULATION', [
-            'currency' => $this->currency,
-            'from' => $this->from,
-            'to' => $this->to,
-            'amount' => $this->amount,
-        ]);
-
-        $tron = app(TronService::class);
-
-        $asset = $this->resolveEthereumAsset();
-
-        $data = $tron->estimateTRC20Fee(
-            $asset,
-            $this->from,
-            $this->to,
-            $this->amount
-        );
-
-        $this->networkFee = (float) ($data['network_fee'] ?? 0);
-        $this->serviceFee = (float) ($data['service_fee'] ?? 0);
-        $this->feeCurrency = $data['fee_currency'] ?? 'TRX';
-        $this->totalAmount = $this->networkFee + $this->serviceFee;
-
-        Log::info('TRON FEE CALCULATED', $data);
-    }
-
-    protected function calculateEthereumFee(): void
-    {
-        Log::info('START ETHEREUM FEE CALCULATION', [
-            'currency' => $this->currency,
-            'from' => $this->from,
-            'to' => $this->to,
-            'amount' => $this->amount,
-        ]);
-
-        $ethereum = app(EthereumService::class);
-
-        $asset = $this->resolveEthereumAsset();
-
-        $response = $ethereum->estimateFee(
-            $asset,
-            $this->from,
-            $this->to,
-            $this->amount
-        );
-
-        $data = $response['data'] ?? $response;
-
-        $estimatedFeeEth = (float) ($data['estimatedFeeEth'] ?? 0);
-
-        $this->networkFee = $estimatedFeeEth;
-        $this->serviceFee = 0;
-        $this->feeCurrency = 'ETH';
-        $this->totalAmount = $this->networkFee;
-
-        Log::info('ETHEREUM FEE CALCULATED', [
-            'response' => $response,
-            'parsed_fee_eth' => $estimatedFeeEth,
-        ]);
-    }
-
-    protected function resolveEthereumAsset(): string
-    {
-        $currency = (string) CurrencyService::tronDBNameToken($this->currency);
-
-        return match ($currency) {
-            'ETH' => 'ETH',
-            'TRX' => 'TRX',
-            'USDT (trc20)' => 'USDT',
-            'USDT (erc20)' => 'USDT',
-            'USDC (trc20)' => 'USDC',
-            'USDC (erc20)' => 'USDC',
-            default => $currency,
-        };
-    }
-
-    protected function resetCalculation(): void
-    {
-        $this->networkFee = null;
-        $this->serviceFee = null;
-        $this->totalAmount = null;
-        $this->feeCurrency = null;
+        return Currency::where('network',$this->blockchain)->whereIn('name',['ETH','TRX','USDT (erc20)','USDC (erc20)','USDT (trc20)'])->get();
     }
 
     public function render()

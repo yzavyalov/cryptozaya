@@ -17,8 +17,16 @@ Route::middleware('webhook-verify')->group(function () {
 });
 
 Route::middleware('merchant-api')->group(function () {
-    Route::get('check/internal/tron-wallets', [CryptoWebhookController::class, 'tronWallets']);
-    Route::post('check/crypto/webhook', [CryptoWebhookController::class, 'handle']);
+    Route::prefix('sandbox')->middleware('throttle:60,1')->group(function () {
+        Route::post('/deposit', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'deposit']);
+        Route::post('/withdraw', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'withdraw']);
+        Route::post('/transactions/{id}/confirm', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'confirm'])->whereUuid('id');
+        Route::post('/transactions/{id}/cancel', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'cancel'])->whereUuid('id');
+        Route::get('/transactions/{id}', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'show'])->whereUuid('id');
+    });
+
+    Route::get('check/internal/tron-wallets', [\App\Http\Controllers\Api\MerchantIntegrationCheckController::class, 'wallets']);
+    Route::post('check/crypto/webhook', [\App\Http\Controllers\Api\MerchantIntegrationCheckController::class, 'validateWebhook']);
 
 
     Route::get('/check', function () {
@@ -28,5 +36,7 @@ Route::middleware('merchant-api')->group(function () {
     Route::post('/exchange-rate', [OperationController::class,'exchange']);
     Route::post('/deposit',[OperationController::class,'deposit']);
     Route::post('/withdraw',[OperationController::class,'withdraw']);
+    Route::get('/withdrawals/{id}',[OperationController::class,'withdrawalStatus'])->whereUuid('id')->middleware('throttle:60,1');
+    Route::get('/deposits/{id}',[OperationController::class,'depositStatus'])->whereNumber('id')->middleware('throttle:60,1');
 
 });

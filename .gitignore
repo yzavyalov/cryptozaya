@@ -31,3 +31,7 @@ eth-gateway/scanner_state.json
 *.bak-*
 *.save
 tron-service/scanner/tron_wallets.json
+
+/eth-gateway/scanner_state_v2.json*
+
+/tron-service/scanner_state_v2.json*

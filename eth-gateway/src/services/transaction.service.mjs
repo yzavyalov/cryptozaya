@@ -9,6 +9,7 @@ import {
     ZeroAddress
 } from "ethers";
 
+import { assertEthereumSender } from "../lib/sender.mjs";
 import { decryptPrivateKeySafe } from "../lib/crypto.mjs";
 import { getProvider } from "../lib/provider.mjs";
 import { logToFile } from "../lib/logger.mjs";
@@ -24,6 +25,7 @@ import {
  */
 export async function sendNativeTransaction({
                                                 encrypted_private_key,
+                                                expected_sender,
                                                 to,
                                                 amount
                                             }) {
@@ -53,7 +55,10 @@ export async function sendNativeTransaction({
         const normalizedTo = getAddress(to);
 
         const wallet = new Wallet(privateKey, provider);
+        assertEthereumSender(expected_sender,wallet.address);
 
+        if ((await provider.getNetwork()).chainId !== 1n) throw new Error("Unexpected Ethereum network");
+        if (normalizedTo === ZeroAddress || typeof amount !== "string" || parseEther(amount) <= 0n) throw new Error("Invalid transfer");
         const tx = await wallet.sendTransaction({
             to: normalizedTo,
             value: parseEther(String(amount))
@@ -67,15 +72,13 @@ export async function sendNativeTransaction({
             nonce: tx.nonce
         };
 
-        logToFile("Transaction sent:", result);
-        logToFile("=== sendNativeTransaction END ===\n");
+        try { logToFile("Transaction sent:", result); } catch { /* broadcast already happened */ }
 
         return result;
 
     } catch (err) {
         logToFile(
-            "sendNativeTransaction error:",
-            err.message || err
+            "sendNativeTransaction failed"
         );
 
         throw err;
@@ -90,6 +93,7 @@ export async function sendTokenTransaction({
                                                asset,
                                                contract,
                                                privateKey: encryptedPrivateKey,
+                                               expected_sender,
                                                to,
                                                amount
                                            }) {
@@ -187,6 +191,7 @@ export async function sendTokenTransaction({
         );
 
         const wallet = new Wallet(privateKey, provider);
+        assertEthereumSender(expected_sender,wallet.address);
 
         // Подключение к контракту ERC-20
 
@@ -413,6 +418,19 @@ export async function getTransactionByHash(hash) {
             return notFoundResult;
         }
 
+        const network = await provider.getNetwork();
+        if (network.chainId !== 1n) throw new Error("Unexpected chain");
+        if (receipt) {
+            const canonical = await provider.getBlock(receipt.blockNumber);
+            if (!canonical || canonical.hash !== receipt.blockHash || tx.blockHash !== receipt.blockHash) throw new Error("Noncanonical receipt");
+        }
+        let finalized = false;
+        if (receipt) {
+            try {
+                const finalBlock = await provider.getBlock("finalized");
+                finalized = !!finalBlock && finalBlock.number >= receipt.blockNumber;
+            } catch { finalized = false; }
+        }
         let confirmations = 0;
         let status = "pending";
 
@@ -433,9 +451,14 @@ export async function getTransactionByHash(hash) {
             from: tx.from,
             to: tx.to,
             value_wei: tx.value.toString(),
+            chain_id: network.chainId.toString(),
+            input: tx.data,
+            logs: receipt?.logs.map(l => ({address:l.address, topics:Array.from(l.topics), data:l.data, index:l.index})) ?? [],
             value_eth: formatEther(tx.value),
             nonce: tx.nonce,
             block_number: receipt?.blockNumber ?? null,
+            block_hash: receipt?.blockHash ?? null,
+            finalized,
             confirmations,
             status
         };

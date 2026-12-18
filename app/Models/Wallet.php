@@ -12,9 +12,14 @@ class Wallet extends Model
         'status',
         'is_hidden',
         'number',
+        'label',
         'hex',
         'network',
         'publicKey',
+        'privateKey',
+    ];
+
+    protected $hidden = [
         'privateKey',
     ];
 
@@ -25,6 +30,10 @@ class Wallet extends Model
 
     public function walletBalance()
     {
-        return $this->hasMany(WalletBalance::class,'wallet_id','id');
+        return $this->hasMany(
+            WalletBalance::class,
+            'wallet_id',
+            'id'
+        );
     }
 }

@@ -8,32 +8,45 @@ use App\Models\MerchantWallet;
 use App\Models\Wallet;
 use App\Services\Ethereum\EthereumService;
 use App\Services\Operations\CurrencyService;
-use App\Services\Operations\TransactionService;
 use App\Services\Tron\TronService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Livewire\Component;
+use Livewire\Attributes\Locked;
+use App\Services\Operations\OutgoingTransferService;
+use Illuminate\Support\Str;
 
 class SendMoney extends Component
 {
+    #[Locked]
     public $user;
 
+    #[Locked]
+    public string $operationId;
+    #[Locked]
     public string $walletType;
+    #[Locked]
     public int|string $walletId;
 
+    #[Locked]
     public $wallet;
     public $walletBalances = [];
 
+    #[Locked]
     public $currencies;
 
     public $blockchain = '';
     public $currency = '';
     public $amount = '';
     public $to = '';
+    #[Locked]
+    public string $securityQuestion = '';
+    public string $securityAnswer = '';
 
     public function mount(string $walletType, $walletId): void
     {
         $this->user = Auth::user();
+        $this->operationId = (string) Str::uuid();
         $this->walletType = $walletType;
         $this->walletId = $walletId;
 
@@ -47,14 +60,22 @@ class SendMoney extends Component
         }
 
         $this->loadWalletBalances();
+        $recipientId = request()->query('recipient');
+        if (is_string($recipientId) && Str::isUuid($recipientId) && $this->wallet && $walletType === 'wallet') {
+            $recipient = \Illuminate\Support\Facades\DB::table('outgoing_transfer_attempts')
+                ->where('id',$recipientId)->where('user_id',Auth::id())->where('source','manual')
+                ->where('wallet_type','wallet')->where('status','confirmed')->where('network',$this->blockchain)->first();
+            abort_unless($recipient,404);
+            $this->to = \App\Services\Operations\RecipientAddress::canonical($recipient->network,$recipient->recipient) ?? '';
+        }
     }
 
-    public function loadWallet(): void
+    protected function loadWallet(): void
     {
         $this->wallet = null;
 
         if ($this->walletType === 'wallet') {
-            $wallet = Wallet::find($this->walletId);
+            $wallet = Wallet::where('user_id', Auth::id())->find($this->walletId);
 
             if (!$wallet) {
                 Log::error('Wallet not found', [
@@ -104,10 +125,10 @@ class SendMoney extends Component
                 return;
             }
 
-            $hasAccess = $this->user
+            $hasAccess = Auth::user()
                 && $merchant->users->contains(
                     'id',
-                    $this->user->id
+                    Auth::id()
                 );
 
             if (!$hasAccess) {
@@ -166,91 +187,49 @@ class SendMoney extends Component
         $this->loadWalletBalances();
     }
 
+    #[Locked]
+    public ?array $feePreview = null;
+
     public function loadWalletBalances(): void
     {
-        $this->walletBalances = [];
+        abort_unless(Auth::check() && (int)session()->get('security_verified_user_id') === (int)Auth::id(),403);
+        $this->loadWallet();
+        $this->walletBalances = $this->wallet ? app(\App\Services\Operations\WalletBalanceSnapshot::class)->read(strtolower($this->wallet->network), $this->wallet->number) : [];
+    }
 
-        if (!$this->wallet) {
-            return;
-        }
-
-        $network = strtolower(
-            (string) (
-                $this->wallet->network ?? $this->blockchain
-            )
-        );
-
-        try {
-            if ($network === 'tron') {
-                $address = $this->wallet->hex
-                    ?: $this->wallet->number;
-
-                Log::info('Fetching balances from Tron node', [
-                    'address' => $address,
-                ]);
-
-                $response = app(TronService::class)
-                    ->getAllBalances($address);
-
-                $response = $this->sanitizeNodeResponse(
-                    $response
-                );
-
-                Log::info('Tron node response', [
-                    'wallet' => $this->wallet->number,
-                    'response' => $response,
-                ]);
-
-                $this->walletBalances =
-                    $response['balances'] ?? [];
-
-                return;
-            }
-
-            if ($network === 'ethereum') {
-                $address = $this->wallet->number;
-
-                Log::info(
-                    'Fetching balances from Ethereum node',
-                    [
-                        'address' => $address,
-                    ]
-                );
-
-                $response = app(EthereumService::class)
-                    ->getAllBalances($address);
-
-                $response = $this->sanitizeNodeResponse(
-                    $response
-                );
-
-                Log::info('Ethereum node response', [
-                    'wallet' => $this->wallet->number,
-                    'response' => $response,
-                ]);
-
-                $this->walletBalances =
-                    $response['balances'] ?? [];
-
-                return;
-            }
-
-            $this->walletBalances = [];
-
-        } catch (\Throwable $e) {
-            $this->walletBalances = [
-                'error' => $e->getMessage(),
-            ];
-
-            Log::error('Error fetching balances', [
-                'wallet' => $this->wallet->number ?? null,
-                'network' => $network,
-                'error' => $e->getMessage(),
-            ]);
+    public function updated($property): void
+    {
+        if (in_array($property, ['amount','to','currency','blockchain'], true)) {
+            $this->feePreview = null;
+            $this->securityAnswer = '';
         }
     }
 
-    public function loadCurrencies()
+    public function previewFee(): void
+    {
+        $this->feePreview = null;
+        $this->resetErrorBag();
+        abort_unless(Auth::check() && (int)session()->get('security_verified_user_id') === (int)Auth::id(),403);
+        $this->loadWallet();
+        abort_unless($this->wallet,404);
+        try {
+            $network = strtolower($this->wallet->network);
+            $currency = Currency::find((int)$this->currency);
+            if (!$currency || $currency->network !== $network || $this->blockchain !== $network) throw new \RuntimeException();
+            $asset = $this->resolveCurrencyForSend($network,$currency->name);
+            $amount = trim((string)$this->amount);
+            $to = trim((string)$this->to);
+            \App\Services\Operations\TransferForm::validate($network,$asset ?? '',$amount,$to);
+            $key='send-fee-quote:'.Auth::id();
+            if (!\Illuminate\Support\Facades\RateLimiter::attempt($key,12,fn()=>true,60)) throw new \RuntimeException();
+            $this->feePreview = app(\App\Services\Operations\OutgoingPreflight::class)->quote($network,$asset,$this->wallet->number,$to,$amount);
+            $this->feePreview['to']=$to;
+        } catch (\Throwable) {
+            $this->addError('preview','Unable to estimate fee. Check amount, address and network availability.');
+        }
+    }
+
+    protected function loadCurrencies()
     {
         return Currency::all();
     }
@@ -322,6 +301,9 @@ class SendMoney extends Component
 
     public function sendMoney(): void
     {
+        $answer = $this->securityAnswer;
+        $this->securityAnswer = '';
+        abort_unless(Auth::check() && (int)session()->get('security_verified_user_id') === (int)Auth::id(),403);
         session()->forget(['error', 'success']);
 
         $this->resetErrorBag();
@@ -394,38 +376,7 @@ class SendMoney extends Component
                 },
             ],
 
-            'amount' => [
-                'required',
-                'numeric',
-                'gt:0',
-
-                function (
-                    $attribute,
-                    $value,
-                    $fail
-                ) use ($selectedBlockchain) {
-                    $symbol = $this->resolveBalanceSymbol(
-                        $selectedBlockchain,
-                        (string) $this->currency
-                    );
-
-                    $balance = (float) (
-                        $this->walletBalances[$symbol] ?? 0
-                    );
-
-                    $amount = (float) str_replace(
-                        ',',
-                        '.',
-                        (string) $value
-                    );
-
-                    if ($amount > $balance) {
-                        $fail(
-                            'The amount exceeds your available balance.'
-                        );
-                    }
-                },
-            ],
+            'amount' => ['required','string','max:37'],
 
             'to' => [
                 'required',
@@ -476,28 +427,19 @@ class SendMoney extends Component
             return;
         }
 
-        $amount = str_replace(
-            ',',
-            '.',
-            trim((string) $this->amount)
-        );
+        $amount = trim((string) $this->amount);
 
         $to = trim((string) $this->to);
 
-        $wallet = $this->wallet;
-
-        $pk = $wallet->privateKey
-            ?? $wallet->private_key
-            ?? null;
-
-        if (!$pk) {
-            session()->flash(
-                'error',
-                'Private key not found.'
-            );
-
+        try {
+            \App\Services\Operations\TransferForm::validate($selectedBlockchain,$currencyForSend,$amount,$to);
+        } catch (\InvalidArgumentException $e) {
+            $this->addError('amount',$e->getMessage());
             return;
         }
+        $this->feePreview = null;
+
+        $wallet = $this->wallet;
 
         Log::info('Preparing to send', [
             'wallet_type' => $this->walletType,
@@ -515,32 +457,21 @@ class SendMoney extends Component
          */
 
         try {
-            if ($selectedBlockchain === 'tron') {
-                $service = app(TronService::class);
+            $tx = app(OutgoingTransferService::class)->submit(
+                $this->operationId, (int) Auth::id(), $this->walletType,
+                (int) $this->walletId, $selectedBlockchain, $currencyForSend,
+                $to, $amount,
+                fn ($claimedWallet) => app($selectedBlockchain === 'tron' ? TronService::class : EthereumService::class)
+                    ->send($currencyForSend, $claimedWallet->privateKey ?? $claimedWallet->private_key, $to, $amount, $claimedWallet->number),
+                $answer
+            );
+            $this->securityQuestion = '';
 
-                $tx = $service->send(
-                    $currencyForSend,
-                    $pk,
-                    $to,
-                    $amount
-                );
-
-            } elseif ($selectedBlockchain === 'ethereum') {
-                $service = app(EthereumService::class);
-
-                $tx = $service->send(
-                    $currencyForSend,
-                    $pk,
-                    $to,
-                    $amount
-                );
-
-            } else {
-                throw new \RuntimeException(
-                    "Unsupported blockchain {$selectedBlockchain}"
-                );
-            }
-
+        } catch (\App\Services\Operations\WithdrawalChallengeRequired $e) {
+            $this->operationId = (string) Str::uuid();
+            $this->securityQuestion = $e->question;
+            $this->addError('securityAnswer', $e->getMessage());
+            return;
         } catch (\Throwable $e) {
             Log::error('Transaction submission error', [
                 'wallet_type' => $this->walletType,
@@ -651,60 +582,8 @@ class SendMoney extends Component
             'tx_hash' => $txHash,
         ]);
 
-        /*
-         * Этап 3.
-         * Записываем отправленную транзакцию в БД.
-         *
-         * Ошибка записи не означает, что перевод
-         * в блокчейне не состоялся.
-         */
-
-        $recorded = false;
-
-        try {
-            app(TransactionService::class)->create(
-                $selectedBlockchain,
-                $wallet->number,
-                $to,
-                $amount,
-                $currencyId
-            );
-
-            $recorded = true;
-
-            Log::info('Transaction recorded in DB', [
-                'wallet_type' => $this->walletType,
-                'blockchain' => $selectedBlockchain,
-                'wallet_number' => $wallet->number,
-                'to' => $to,
-                'amount' => $amount,
-                'currency_id' => $currencyId,
-                'token' => $currencyForSend,
-                'tx_hash' => $txHash,
-            ]);
-
-        } catch (\Throwable $recordError) {
-            Log::error(
-                'Transaction submitted but DB recording failed',
-                [
-                    'blockchain' => $selectedBlockchain,
-                    'wallet_number' => $wallet->number,
-                    'tx_hash' => $txHash,
-                    'currency_id' => $currencyId,
-                    'currency' => $currencyForSend,
-                    'amount' => $amount,
-                    'to' => $to,
-                    'exception' => get_class($recordError),
-                    'message' => $recordError->getMessage(),
-                ]
-            );
-        }
-
-        /*
-         * Этап 4.
-         * Очищаем форму и обновляем баланс.
-         */
-
+        // The durable outgoing journal is the source of truth. Do not duplicate it in the legacy table.
+        $this->operationId = (string) Str::uuid();
         $this->reset([
             'amount',
             'to',
@@ -731,13 +610,7 @@ class SendMoney extends Component
          * Показываем результат пользователю.
          */
 
-        if ($recorded) {
-            $message = 'Transaction submitted successfully.';
-        } else {
-            $message = 'Transaction submitted, '
-                . 'but local recording failed. '
-                . 'Do not repeat the transfer.';
-        }
+        $message = 'Transaction submitted. Confirmation is pending.';
 
         if ($txHash) {
             $message .= ' TX: ' . $txHash;
@@ -821,7 +694,7 @@ class SendMoney extends Component
                         (string) $currency->network
                     ) === strtolower(
                         (string) $this->blockchain
-                    );
+                    ) && $currency->name !== 'USDC (trc20)';
             }
         );
     }

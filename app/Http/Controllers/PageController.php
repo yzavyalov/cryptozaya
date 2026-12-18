@@ -8,6 +8,10 @@ class PageController extends Controller
 {
     public function index()
     {
+        if (auth()->check()) {
+            return redirect()->route('cabinet');
+        }
+
         return view('index');
     }
 

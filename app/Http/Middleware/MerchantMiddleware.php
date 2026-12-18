@@ -35,6 +35,10 @@ class MerchantMiddleware
             return response()->json(['error' => 'Unauthorized: invalid token'], 401);
         }
 
+        $test = $request->is('api/sandbox/*', 'api/check', 'api/check/*');
+        if (!in_array((int)$merchant->status, $test ? [1,2] : [2], true)) {
+            return response()->json(['code'=>'MERCHANT_INACTIVE'],403);
+        }
         $request->attributes->set('merchant', $merchant);
 
         return $next($request);

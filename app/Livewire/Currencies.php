@@ -14,14 +14,14 @@ class Currencies extends Component
 
     public function mount()
     {
+        abort_unless(auth()->user()?->hasRole('admin'),403);
         $this->currencies = Currency::all();
     }
 
     public function create()
     {
-        Currency::create(
-            $this->only(['name'])
-        );
+        abort_unless(auth()->user()?->hasRole('admin'),403);
+        abort(410, 'Supported currencies are configured by the financial pipeline.');
 
         session()->flash('status','Currency was created');
 
@@ -30,6 +30,7 @@ class Currencies extends Component
 
     public function loadCurrencies()
     {
+        abort_unless(auth()->user()?->hasRole('admin'),403);
         $this->currencies = Currency::all();
     }
 

@@ -1,0 +1,22 @@
+/* Scoped to transaction history; retain the approved cabinet layout. */
+.cz-history-table { min-width: 0; overflow: hidden; }
+.cz-history-table .table-responsive { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.cz-history-table .table { min-width: 850px; font-size: .875rem; }
+.cz-history-table thead th { background: #f5f8fc; color: #53647a; font-weight: 600; white-space: nowrap; }
+.cz-history-table th, .cz-history-table td { padding: .8rem .75rem; }
+.cz-history-table tbody tr:last-child td { border-bottom: 0; }
+.cz-history-table .cz-history-date, .cz-history-table .cz-history-network,
+.cz-history-table .cz-history-address, .cz-history-table .cz-history-amount,
+.cz-history-table .cz-history-hash { white-space: nowrap; }
+.cz-history-table .cz-history-date, .cz-history-table .cz-history-amount { font-variant-numeric: tabular-nums; }
+.cz-history-table .cz-history-address, .cz-history-table .cz-history-hash { font-family: var(--bs-font-monospace); font-size: .8rem; }
+.cz-history-details { min-width: 8rem; max-width: 16rem; }
+.cz-history-details summary { color: #52657a; cursor: pointer; font-size: .8rem; }
+.cz-history-details dd { overflow-wrap: anywhere; word-break: break-word; user-select: text; }
+.cz-history-pagination .pagination { flex-wrap: wrap; margin-bottom: 0; row-gap: .35rem; }
+.cz-history-pagination svg { width: 1em; height: 1em; }
+@media (max-width: 767.98px) {
+    .cz-history-table .table { font-size: .8125rem; min-width: 760px; }
+    .cz-history-table th, .cz-history-table td { padding: .65rem .5rem; }
+    .cz-history-pagination nav { max-width: 100%; }
+}

@@ -8,80 +8,38 @@ if (!process.env.ENCRYPT_KEY) {
     throw new Error("ENCRYPT_KEY is not set in .env");
 }
 
-const KEY = crypto.createHash("sha256")
-    .update(process.env.ENCRYPT_KEY)
-    .digest();
-
+const KEY = crypto.createHash("sha256").update(process.env.ENCRYPT_KEY).digest();
 const ALGO = "aes-256-gcm";
+const hex = (value, length) => typeof value === "string" && value.length === length && /^[0-9a-f]+$/i.test(value);
 
-export const WEBHOOK_URL = `${process.env.APP_URL}/api/crypto/webhook`;
-export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
-
-/**
- * Шифрование приватного ключа
- * @param {string} pk
- * @returns {{iv:string, tag:string, content:string}}
- */
 export function encryptPrivateKey(pk) {
+    if (!/^(0x)?[0-9a-f]{64}$/i.test(pk)) throw new Error("Invalid private key");
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv(ALGO, KEY, iv);
-
-    let encrypted = cipher.update(pk, "utf8", "hex");
-    encrypted += cipher.final("hex");
-
-    return {
-        iv: iv.toString("hex"),
-        tag: cipher.getAuthTag().toString("hex"),
-        content: encrypted
-    };
+    const content = Buffer.concat([cipher.update(pk, "utf8"), cipher.final()]);
+    return { iv: iv.toString("hex"), tag: cipher.getAuthTag().toString("hex"), content: content.toString("hex") };
 }
 
-/**
- * Дешифрование приватного ключа
- * @param {{iv:string, tag:string, content:string}} enc
- * @returns {string}
- */
 export function decryptPrivateKey(enc) {
-    const decipher = crypto.createDecipheriv(
-        ALGO,
-        KEY,
-        Buffer.from(enc.iv, "hex")
-    );
-
-    decipher.setAuthTag(Buffer.from(enc.tag, "hex"));
-
-    let decrypted = decipher.update(enc.content, "hex", "utf8");
-    decrypted += decipher.final("utf8");
-
-    return decrypted;
+    if (!enc || typeof enc !== "object" || Array.isArray(enc) || !hex(enc.iv, 24) || !hex(enc.tag, 32) || !(hex(enc.content, 128) || hex(enc.content, 132))) {
+        throw new Error("Invalid encrypted private key envelope");
+    }
+    try {
+        const decipher = crypto.createDecipheriv(ALGO, KEY, Buffer.from(enc.iv, "hex"), { authTagLength: 16 });
+        decipher.setAuthTag(Buffer.from(enc.tag, "hex"));
+        return Buffer.concat([decipher.update(Buffer.from(enc.content, "hex")), decipher.final()]).toString("utf8");
+    } catch {
+        throw new Error("Private key authentication failed");
+    }
 }
 
 export function decryptPrivateKeySafe(encrypted) {
-    if (!encrypted) {
-        throw new Error("Encrypted private key is missing");
-    }
-
-    let encObject;
-
-    if (typeof encrypted === "string") {
-        try {
-            encObject = JSON.parse(encrypted);
-        } catch {
-            throw new Error("Encrypted private key is not valid JSON");
-        }
-    } else {
-        encObject = encrypted;
-    }
-
-    if (!encObject.iv || !encObject.tag || !encObject.content) {
-        throw new Error("Encrypted private key has invalid structure");
-    }
-
-    const privateKey = decryptPrivateKey(encObject)?.trim();
-
-    if (!/^(0x)?[0-9a-fA-F]{64}$/.test(privateKey)) {
-        throw new Error("Invalid Ethereum private key after decryption");
-    }
-
+    let enc;
+    try { enc = typeof encrypted === "string" ? JSON.parse(encrypted) : encrypted; }
+    catch { throw new Error("Invalid encrypted private key envelope"); }
+    const privateKey = decryptPrivateKey(enc);
+    if (!/^(0x)?[0-9a-fA-F]{64}$/.test(privateKey)) throw new Error("Invalid decrypted private key");
+    const scalar = BigInt(privateKey.startsWith("0x") ? privateKey : `0x${privateKey}`);
+    if (scalar === 0n || scalar >= 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n) throw new Error("Invalid decrypted private key");
     return privateKey.startsWith("0x") ? privateKey : `0x${privateKey}`;
 }

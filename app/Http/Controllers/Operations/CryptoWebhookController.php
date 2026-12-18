@@ -11,9 +11,8 @@ use Illuminate\Http\Request;
 
 class CryptoWebhookController extends Controller
 {
-    public function __construct(CryptoWebhookService $cryptoWebhookService)
+    public function __construct(private CryptoWebhookService $cryptoWebhookService)
     {
-        $this->cryptoWebhookService = $cryptoWebhookService;
     }
 
     public function handle(Request $request)

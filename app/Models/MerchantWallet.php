@@ -18,6 +18,8 @@ class MerchantWallet extends Model
         'private_key',
         ];
 
+    protected $hidden = ['private_key'];
+
     public function merchant()
     {
         return $this->belongsTo(Merchant::class);

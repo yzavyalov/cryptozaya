@@ -1,97 +1,42 @@
-<div class="container py-3">
-
+<div class="container py-3" style="max-width: 860px; min-width:0">
     <h3 class="mb-4 fw-bold">Send money</h3>
-
-    {{-- GLOBAL MESSAGES --}}
-    @if (session()->has('error'))
-        <div class="alert alert-danger mb-3">
-            <strong>Error:</strong> {{ session('error') }}
+    @foreach(['error'=>'danger','success'=>'success'] as $key=>$style)
+        @if(session()->has($key)) <div class="alert alert-{{ $style }} text-break" role="alert">{{ session($key) }}</div> @endif
+    @endforeach
+    @if($wallet)
+    <div class="card shadow-sm p-3 p-md-4">
+        <div class="text-secondary small">Sending wallet · {{ strtoupper($wallet->network) }}</div>
+        <h5 class="mt-1">{{ $wallet->label ?? 'Wallet' }}</h5>
+        <div class="text-break small mb-3">{{ $wallet->number }}</div>
+        <div class="row g-2 mb-4">
+            @foreach($walletBalances as $asset=>$balance)
+                <div class="col-12 col-sm"><div class="border rounded p-2"><div class="small text-secondary">{{ $asset }}</div><strong class="text-break">{{ $balance ?? 'Unavailable' }}</strong></div></div>
+            @endforeach
         </div>
-    @endif
-
-    @if (session()->has('success'))
-        <div class="alert alert-success mb-3">
-            <strong>Success:</strong> {{ session('success') }}
-        </div>
-    @endif
-
-    <div class="card shadow-sm p-4">
-
-        {{-- WALLET INFO --}}
-        <div class="mb-4">
-            <h5 class="fw-semibold">Your wallet:</h5>
-            <div class="ps-2">
-                <div><strong>Address:</strong> {{ $wallet->number ?? '—' }}</div>
-            </div>
-
-            <h6 class="fw-semibold mt-3">Blockchain balances:</h6>
-            <div class="ps-2">
-                @if($wallet->network === 'tron')
-                    <div>TRX — <strong>{{ $walletBalances['TRX'] ?? '—' }}</strong></div>
-                    <div>USDT (TRC20) — <strong>{{ $walletBalances['USDT'] ?? '—' }}</strong></div>
-                    <div>USDC (TRC20) — <strong>{{ $walletBalances['USDC'] ?? '—' }}</strong></div>
-                @elseif($wallet->network === 'ethereum')
-                    <div>ETH — <strong>{{ $walletBalances['ETH'] ?? '—' }}</strong></div>
-                    <div>USDT (ERC20) — <strong>{{ $walletBalances['USDT'] ?? '—' }}</strong></div>
-                    <div>USDC (ERC20) — <strong>{{ $walletBalances['USDC'] ?? '—' }}</strong></div>
-                @endif
-                @if(!empty($walletBalances['error']))
-                    <div class="text-danger small mt-2">
-                        Balance error: {{ $walletBalances['error'] }}
-                    </div>
-                @endif
-            </div>
-        </div>
-
-        {{-- SEND FORM --}}
         <form wire:submit.prevent="sendMoney">
-            @csrf
-
-            <div class="row g-3 mb-2">
-                <div class="col-12 col-md-4">
-                    <label class="form-label fw-semibold">Blockchain</label>
-                    <select wire:model.live="blockchain" class="form-select @error('blockchain') is-invalid @enderror">
-                        <option value="">Select blockchain</option>
-                        @foreach(\App\Http\Enums\BlockChainEnum::cases() as $chain)
-                            <option value="{{ $chain->label() }}">{{ $chain->label() }}</option>
-                        @endforeach
-                    </select>
-                    @error('blockchain') <div class="text-danger small">{{ $message }}</div> @enderror
-                </div>
-
-                <div class="col-12 col-md-4">
-                    <label class="form-label fw-semibold">Currency</label>
-                    <select wire:model="currency" class="form-select @error('currency') is-invalid @enderror">
-                        <option value="">Select currency</option>
-                        @foreach($this->filteredCurrencies as $cur)
-                            <option value="{{ $cur->id }}">{{ $cur->name }}</option>
-                        @endforeach
-                    </select>
-                    @error('currency') <div class="text-danger small">{{ $message }}</div> @enderror
-                </div>
-
-                <div class="col-12 col-md-4">
-                    <label class="form-label fw-semibold">Amount</label>
-                    <input wire:model="amount" type="text" class="form-control @error('amount') is-invalid @enderror" placeholder="0.00">
-                    @error('amount') <div class="text-danger small">{{ $message }}</div> @enderror
-                </div>
+            <div class="row g-3">
+                <div class="col-12 col-sm-6"><label class="form-label" for="send-network">Network</label><input id="send-network" class="form-control" value="{{ strtoupper($wallet->network) }}" readonly>@error('blockchain') <div class="text-danger small">{{ $message }}</div> @enderror</div>
+                <div class="col-12 col-sm-6"><label class="form-label" for="send-currency">Token</label><select id="send-currency" wire:model.live="currency" class="form-select"><option value="">Select token</option>@foreach($this->filteredCurrencies as $cur)<option value="{{ $cur->id }}">{{ $cur->name }}</option>@endforeach</select>@error('currency') <div class="text-danger small">{{ $message }}</div> @enderror</div>
+                <div class="col-12"><label class="form-label" for="send-to">Recipient address</label><input id="send-to" wire:model.blur="to" class="form-control" autocomplete="off" spellcheck="false" maxlength="42">@error('to') <div class="text-danger small">{{ $message }}</div> @enderror</div>
+                <div class="col-12"><label class="form-label" for="send-amount">Amount</label><input id="send-amount" wire:model.blur="amount" inputmode="decimal" class="form-control" placeholder="0.00" maxlength="37">@error('amount') <div class="text-danger small">{{ $message }}</div> @enderror</div>
             </div>
-
-            <div class="row g-3 align-items-end">
-                <div class="col-12 col-md-8">
-                    <label class="form-label fw-semibold">Recipient address</label>
-                    <input wire:model="to" type="text" class="form-control @error('to') is-invalid @enderror" placeholder="Recipient address">
-                    @error('to') <div class="text-danger small">{{ $message }}</div> @enderror
+            <button type="button" wire:click="previewFee" wire:loading.attr="disabled" class="btn btn-outline-primary mt-3 w-100">Estimate network fee</button>
+            @error('preview') <div class="text-danger small mt-2">{{ $message }}</div> @enderror
+            @if($feePreview)
+                <div class="border rounded p-3 mt-3 text-break" role="status">
+                    <div>Amount: <strong>{{ $feePreview['amount'] }} {{ $feePreview['asset'] }}</strong></div>
+                    <div>{{ $feePreview['kind'] }}: <strong>{{ $feePreview['fee'] }} {{ $feePreview['native'] }}</strong></div>
+                    <div>Native funds required: <strong>{{ $feePreview['native_required'] }} {{ $feePreview['native'] }}</strong></div>
+                    @if(!$feePreview['sufficient'])<div class="text-danger">Insufficient amount or fee balance.</div>@endif
+                    <div class="small text-secondary">Estimate only. Final fee and funds are checked again before submission.</div>
                 </div>
-
-                <div class="col-12 col-md-4 d-grid">
-                    <button type="submit" class="btn btn-primary py-2" wire:loading.attr="disabled">
-                        <span wire:loading.remove>SEND</span>
-                        <span wire:loading>Sending...</span>
-                    </button>
-                </div>
-            </div>
+            @endif
+            @if($securityQuestion !== '')
+                <div class="border rounded p-3 mt-3"><label class="form-label" for="withdrawal-security-answer">{{ $securityQuestion }}</label><input id="withdrawal-security-answer" wire:model="securityAnswer" type="password" autocomplete="off" maxlength="200" class="form-control">@error('securityAnswer') <div class="text-danger small">{{ $message }}</div> @enderror</div>
+            @endif
+            <div class="small text-secondary mt-3">Verify the recipient and network. Blockchain transfers cannot normally be reversed.</div>
+            <button type="submit" wire:confirm="Submit this transfer? Verify the recipient, network and amount." wire:loading.attr="disabled" class="btn btn-primary w-100 mt-3 py-2"><span wire:loading.remove wire:target="sendMoney">Confirm and send</span><span wire:loading wire:target="sendMoney">Submitting…</span></button>
         </form>
-
     </div>
+    @else <div class="alert alert-warning">Wallet unavailable.</div> @endif
 </div>

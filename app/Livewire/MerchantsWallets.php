@@ -46,6 +46,7 @@ class MerchantsWallets extends Component
 
     public function loadWallets(): void
     {
+        $this->loadUserAndMerchants();
         $wallets = [];
 
         foreach ($this->merchants as $merchant) {
@@ -55,13 +56,13 @@ class MerchantsWallets extends Component
             $wallets = array_merge($wallets, $mainWallets, $withdrawWallets);
         }
 
-        Log::info('wallets', $wallets);
 
         $this->wallets = $wallets;
     }
 
     public function loadWalletBalances(): void
     {
+        $this->loadWallets();
         $this->wallets = collect($this->wallets)
             ->map(function (array $wallet) {
                 $network = strtolower((string) data_get($wallet, 'network', ''));
@@ -73,17 +74,9 @@ class MerchantsWallets extends Component
                 }
 
                 try {
-                    if ($network === 'tron') {
-                        $response = app(TronService::class)->getAllBalances($address);
-                        $wallet['balances'] = $response['balances'] ?? [];
-                    } elseif ($network === 'ethereum') {
-                        $response = app(EthereumService::class)->getAllBalances($address);
-                        $wallet['balances'] = $wallet['balances'] ?? [];
-                    } else {
-                        $wallet['balances'] = ['error' => 'Unsupported network'];
-                    }
+                    $wallet['balances'] = app(\App\Services\Operations\WalletBalanceSnapshot::class)->read($network,$address);
                 } catch (\Throwable $e) {
-                    $wallet['balances'] = ['error' => $e->getMessage()];
+                    $wallet['balances'] = ['error' => 'Balance unavailable'];
                 }
 
                 return $wallet;
@@ -114,14 +107,17 @@ class MerchantsWallets extends Component
     {
         $this->validate();
 
-        $merchant = Merchant::query()
-            ->where('id', $this->selectedMerchantId)
+        $merchant = Auth::user()->merchants()
+            ->where('merchants.id', $this->selectedMerchantId)
             ->firstOrFail();
 
         $status = $this->selectedWalletType === 'main'
             ? MerchantWalletStatusEnum::MAIN->value
             : MerchantWalletStatusEnum::WITHDRAW->value;
 
+        $created = \Illuminate\Support\Facades\DB::transaction(function () use ($merchant,$status) {
+        $locked = Merchant::whereKey($merchant->id)->lockForUpdate()->firstOrFail();
+        abort_unless(in_array((int)$locked->status,[1,2],true),403);
         $existingWallet = MerchantWallet::query()
             ->where('merchant_id', $merchant->id)
             ->where('status', $status)
@@ -130,7 +126,7 @@ class MerchantsWallets extends Component
 
         if ($existingWallet) {
             $this->addError('selectedWalletType', 'Wallet with this type already exists for selected merchant.');
-            return;
+            return false;
         }
 
         $walletData = $this->generateWalletData($this->selectedNetwork);
@@ -147,6 +143,9 @@ class MerchantsWallets extends Component
             'private_key' => EncodeService::encrypte($walletData['private_key']),
         ]);
 
+        return true;
+        });
+        if (!$created) return;
         session()->flash('success', 'Wallet created successfully.');
 
         $this->resetCreateWalletForm();
