@@ -135,7 +135,8 @@ export async function scanBlock({
                                     wallets,
                                     tokens,
                                     deliver,
-                                    commit
+                                    commit,
+                                    prefetchedLogs
                                 }) {
     return scannerOperation(
         'scanBlock',
@@ -296,7 +297,9 @@ export async function scanBlock({
 
             // ERC20 transfers.
 
-            const logs = tokens.size === 0
+            const logs = prefetchedLogs !== undefined
+                ? prefetchedLogs
+                : tokens.size === 0
                 ? []
                 : await rpc(
                     'eth_getLogs',

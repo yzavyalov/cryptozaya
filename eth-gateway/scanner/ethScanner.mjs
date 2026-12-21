@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { fetchBatchLogs } from './batchLogs.mjs';
 import { JsonRpcProvider } from 'ethers';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -25,7 +26,7 @@ const {
 } = process.env;
 
 const BATCH_SIZE = 50;
-const IDLE_DELAY = 30000;
+const IDLE_DELAY = 60000;
 const CATCHUP_DELAY = 250;
 const ERROR_DELAY = 30000;
 const RATE_LIMIT_DELAY = 60000;
@@ -66,7 +67,17 @@ for (const asset of ['USDT', 'USDC']) {
     tokens.set(contract.toLowerCase(), asset);
 }
 
-const provider = new JsonRpcProvider(ETH_RPC_URL);
+// Explicit network verification remains mandatory before scanning.
+let wireRequests = 0;
+class CountingProvider extends JsonRpcProvider {
+    async _send(payload) {
+        wireRequests += Array.isArray(payload) ? payload.length : 1;
+        return super._send(payload);
+    }
+}
+const provider = new CountingProvider(ETH_RPC_URL, 1, { staticNetwork: true });
+let lastChainCheck = 0;
+let lastCursorCheck = 0;
 
 const file = path.resolve('scanner_state_v2.json');
 const lock = file + '.lock';
@@ -251,6 +262,7 @@ function describeError(error) {
 
 async function tick() {
     const started = performance.now();
+    const wireStart = wireRequests;
 
     const totals = {
         blocks: 0,
@@ -281,14 +293,11 @@ async function tick() {
         );
     }
 
-    const chainId = await rpc(
-        'eth_chainId',
-        cursor.lastBlock,
-        () => provider.send('eth_chainId', [])
-    );
-
-    if (chainId !== '0x1') {
-        throw Error('Wrong chain');
+    if (!lastChainCheck || Date.now() - lastChainCheck >= 3600000) {
+        const chainId = await rpc('eth_chainId', cursor.lastBlock,
+            () => provider.send('eth_chainId', []));
+        if (chainId !== '0x1') throw Error('Wrong chain');
+        lastChainCheck = Date.now();
     }
 
     const list = await scannerOperation(
@@ -326,7 +335,8 @@ async function tick() {
         throw Error('Finalized head unavailable');
     }
 
-    if (cursor.blockHash) {
+    if (cursor.blockHash && (head.number > cursor.lastBlock ||
+        !lastCursorCheck || Date.now() - lastCursorCheck >= 3600000)) {
         const previous = await rpc(
             'verifyCursorBlock',
             cursor.lastBlock,
@@ -342,12 +352,21 @@ async function tick() {
         ) {
             throw Error('Cursor block mismatch');
         }
+        lastCursorCheck = Date.now();
     }
 
     const end = Math.min(
         head.number,
         cursor.lastBlock + BATCH_SIZE
     );
+
+    const batchLogs = end > cursor.lastBlock
+        ? await scannerOperation('eth_getLogs_batch', cursor.lastBlock + 1,
+            () => fetchBatchLogs({
+                provider, start: cursor.lastBlock + 1, end, wallets, tokens,
+                onRequest: () => totals.rpcRequests++
+            }))
+        : new Map();
 
     for (
         let number = cursor.lastBlock + 1;
@@ -360,6 +379,7 @@ async function tick() {
             previousHash: cursor.blockHash,
             wallets,
             tokens,
+            prefetchedLogs: batchLogs.get(number),
 
             deliver: async event => {
                 const response = await request(
@@ -414,6 +434,7 @@ async function tick() {
         ` receipts=${totals.receipts}` +
         ` receipt_cache_hits=${totals.receiptCacheHits}` +
         ` rpc_requests=${totals.rpcRequests}` +
+        ` wire_requests=${wireRequests - wireStart}` +
         ` elapsed_ms=${Math.round(elapsed)}` +
         ` blocks_per_min=${speed}`
     );
@@ -432,11 +453,14 @@ console.info(
 while (true) {
     let delay = IDLE_DELAY;
 
+    const cycleWireStart = wireRequests;
     try {
         if (await tick() > 0) {
             delay = CATCHUP_DELAY;
         }
     } catch (error) {
+        lastChainCheck = 0;
+        lastCursorCheck = 0;
         const details = describeError(error);
 
         delay = details.rateLimited
@@ -452,6 +476,7 @@ while (true) {
             ` rpc_code=${details.rpcCode}` +
             ` http_status=${details.status}` +
             ` reason=${details.reason}` +
+            ` wire_requests=${wireRequests - cycleWireStart}` +
             ` retry_ms=${delay}`
         );
     }
