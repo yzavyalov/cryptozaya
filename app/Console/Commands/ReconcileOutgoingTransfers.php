@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 
 class ReconcileOutgoingTransfers extends Command
 {
-    protected $signature = 'crypto:reconcile-outgoing {--apply : Query blockchain and update submitted operations}';
+    protected $signature = 'crypto:reconcile-outgoing {--apply : Query blockchain and reconcile submitted or eligible cold operations}';
     protected $description = 'Inspect outgoing operations; reconcile only when explicitly requested';
 
     public function handle(OutgoingReconciliationService $service): int
@@ -17,7 +17,7 @@ class ReconcileOutgoingTransfers extends Command
         $this->table(['Status','Count'], $counts->map(fn ($r) => [$r->status,$r->total])->all());
         if (!$this->option('apply')) return self::SUCCESS;
         $errors = 0;
-        DB::table('outgoing_transfer_attempts')->where('status','submitted')->whereNotNull('tx_hash')->chunkById(50, function ($rows) use ($service, &$errors) {
+        $service->candidates()->chunkById(50, function ($rows) use ($service, &$errors) {
             foreach ($rows as $row) {
                 try { $service->reconcile($row); }
                 catch (\Throwable $e) { ++$errors; $this->warn('Reconciliation unavailable for operation '.$row->id); }

@@ -4,6 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 import verifyHmac from "./middlewares/verifyHmac.mjs";
+import coldWalletRoutes from "./routes/cold-wallet.mjs";
 
 import walletRoutes from "./routes/wallet.mjs";
 import sendRoutes from "./routes/send.mjs";
@@ -22,6 +23,7 @@ app.use(verifyHmac);
 // routes
 app.use("/wallet", walletRoutes);
 app.use("/send", sendRoutes);
+app.use("/cold-wallet", coldWalletRoutes);
 app.use("/", balanceRoutes);
 
 const PORT = process.env.API_PORT || 4000;

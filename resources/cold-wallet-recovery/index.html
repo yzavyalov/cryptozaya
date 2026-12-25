@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none';
+                   script-src 'unsafe-inline' 'wasm-unsafe-eval';
+                   style-src 'unsafe-inline';
+                   connect-src 'none';
+                   img-src data:;
+                   form-action 'none';
+                   base-uri 'none';
+                   object-src 'none';">
+
+    <title>ZAYA Wallet Recovery</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #f0f4fa;
+            color: #17243b;
+            font-family: Arial, sans-serif;
+        }
+
+        main {
+            max-width: 520px;
+            margin: 40px auto;
+            padding: 28px;
+            background: white;
+            border: 1px solid #dce5f2;
+            border-radius: 20px;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #e4eaf3;
+            padding-bottom: 20px;
+        }
+
+        .brand {
+            color: #165ce5;
+            font-size: 30px;
+            font-weight: bold;
+        }
+
+        .subtitle {
+            color: #64748b;
+            font-size: 13px;
+        }
+
+        .offline {
+            color: #16834a;
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        h1 {
+            font-size: 24px;
+            margin-top: 26px;
+        }
+
+        p {
+            color: #64748b;
+            line-height: 1.5;
+        }
+
+        label {
+            display: block;
+            margin: 18px 0 8px;
+            font-weight: bold;
+            font-size: 14px;
+        }
+
+        input {
+            width: 100%;
+            padding: 13px;
+            border: 1px solid #cbd5e1;
+            border-radius: 9px;
+            font-size: 16px;
+        }
+
+        input[type="file"] {
+            background: #f5f8ff;
+            border: 1px dashed #9cb7e5;
+            padding: 24px 12px;
+        }
+
+        button {
+            width: 100%;
+            border: 0;
+            border-radius: 9px;
+            padding: 14px;
+            margin-top: 16px;
+            background: #165ce5;
+            color: white;
+            font-size: 15px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: wait;
+        }
+
+        button.secondary {
+            background: #edf3ff;
+            color: #165ce5;
+        }
+
+        button.danger {
+            background: #fff1f1;
+            color: #a61b1b;
+        }
+
+        .password-row {
+            display: flex;
+            gap: 8px;
+        }
+
+        .password-row button {
+            width: auto;
+            margin: 0;
+        }
+
+        #status {
+            margin-top: 18px;
+            overflow-wrap: anywhere;
+        }
+
+        #status.error {
+            color: #b91c1c;
+        }
+
+        #status.success {
+            color: #16834a;
+        }
+
+        #result {
+            margin-top: 24px;
+            padding-top: 16px;
+            border-top: 1px solid #dce5f2;
+        }
+
+        dt {
+            font-size: 12px;
+            color: #64748b;
+            margin-top: 16px;
+        }
+
+        dd {
+            margin: 5px 0 0;
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
+            font-family: monospace;
+        }
+
+        .notice {
+            margin-top: 24px;
+            font-size: 12px;
+            line-height: 1.6;
+            color: #64748b;
+        }
+
+        #private-key {
+            padding: 14px;
+            background: #fff4f4;
+            color: #991b1b;
+            overflow-wrap: anywhere;
+            margin-top: 12px;
+            font-family: monospace;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 12px;
+            }
+
+            main {
+                margin: 12px auto;
+                padding: 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<main>
+    <header>
+        <div>
+            <div class="brand">ZAYA</div>
+            <div class="subtitle">Wallet Recovery v1.0</div>
+        </div>
+
+        <div class="offline">OFFLINE TOOL</div>
+    </header>
+
+    <h1>Recover your wallet</h1>
+
+    <p>Decrypt your encrypted wallet file locally.</p>
+
+    <form id="recovery-form" autocomplete="off">
+
+        <label for="wallet-file">Wallet file</label>
+
+        <input id="wallet-file"
+               type="file"
+               accept=".zwallet"
+               required>
+
+        <label for="password">Wallet password</label>
+
+        <div class="password-row">
+            <input id="password"
+                   type="password"
+                   autocomplete="off"
+                   spellcheck="false"
+                   required>
+
+            <button id="toggle-password"
+                    type="button"
+                    class="secondary">
+                Show
+            </button>
+        </div>
+
+        <button id="decrypt-button" type="submit">
+            Decrypt wallet
+        </button>
+
+    </form>
+
+    <div id="status"
+         role="status"
+         aria-live="polite"></div>
+
+    <section id="result" hidden>
+
+        <h2>Wallet recovered</h2>
+
+        <dl>
+            <dt>Network</dt>
+            <dd id="result-network"></dd>
+
+            <dt>Wallet address</dt>
+            <dd id="result-address"></dd>
+
+            <dt>HEX address</dt>
+            <dd id="result-hex"></dd>
+
+            <dt>Public key</dt>
+            <dd id="result-public-key"></dd>
+
+            <dt>Wallet label</dt>
+            <dd id="result-label"></dd>
+
+            <dt>Created</dt>
+            <dd id="result-created"></dd>
+        </dl>
+
+        <button id="show-private-key"
+                type="button"
+                class="danger">
+            Reveal private key
+        </button>
+
+        <div id="private-key" hidden></div>
+
+        <button id="clear-wallet"
+                type="button"
+                class="secondary">
+            Lock and clear wallet
+        </button>
+
+    </section>
+
+    <div class="notice">
+        This tool does not require an internet connection.
+        Use only on a trusted device.
+        Never share your password or private key.
+        Losing your password may result in permanent
+        loss of access to your funds.
+    </div>
+
+</main>
+
+<!-- ZAYA_RECOVERY_BUNDLE -->
+
+</body>
+</html>

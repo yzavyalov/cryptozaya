@@ -11,6 +11,7 @@ use App\Http\Controllers\Operations\WithdrawDepositsController;
 use App\Http\Controllers\PageController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\ColdWalletController;
 
 Route::get('/', [PageController::class,'index'])->name('index');
 
@@ -76,6 +77,36 @@ Route::middleware(['cabinet'])->group(function (){
     Route::get('/all-merchants-balance',[BalanceController::class,'allMerchantsBalance'])->middleware(\App\Http\Middleware\CabinetAdmin::class)->name('all-merchants-balance');
     Route::get('/my-balance',[BalanceController::class,'myBalance'])->name('my-balance');
 
+    /*
+|--------------------------------------------------------------------------
+| Cold Wallet
+|--------------------------------------------------------------------------
+*/
+
+    if (app()->environment('local')) {
+        Route::prefix('cold-wallet')
+            ->name('cold-wallet.')
+            ->group(function () {
+
+                Route::get(
+                    '/',
+                    [ColdWalletController::class, 'index']
+                )->name('index');
+
+                Route::post(
+                    '/challenge',
+                    [ColdWalletController::class, 'challenge']
+                )->middleware('throttle:10,1')
+                    ->name('challenge');
+
+                Route::post(
+                    '/register',
+                    [ColdWalletController::class, 'register']
+                )->middleware('throttle:5,1')
+                    ->name('register');
+            });
+    }
+
 
 
 });
@@ -85,3 +116,4 @@ Route::middleware(['cabinet'])->group(function (){
 //    return view('mailtest');
 //});
 
+require __DIR__.'/cold-payment.php';

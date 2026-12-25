@@ -314,6 +314,17 @@
 
                 </li>
 
+                @if(Route::has('cold-wallet.index'))
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a href="{{ route('cold-wallet.index') }}"
+                           class="dropdown-item d-flex align-items-center gap-2">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle;" aria-hidden="true"><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+                            Create / Import Cold Wallet
+                        </a>
+                    </li>
+                @endif
+
             </ul>
 
         </div>
@@ -406,7 +417,7 @@
                     <input
                         type="search"
                         class="form-control"
-                        placeholder="Search by address or label..."
+                        placeholder="Search by address, label or type..."
                         wire:model.live.debounce.300ms="search"
                         aria-label="Search wallets"
                     >
@@ -535,6 +546,12 @@
 
                                 <span>{{ $walletName }}</span>
 
+                                @if(($wallet['storage_type'] ?? null) === 'cold')
+
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle; margin-left: 6px;" role="img" aria-label="Cold Wallet"><title>Cold Wallet</title><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+
+                                @endif
+
                                 @if(!empty($wallet['label']))
                                     <x-wallet-icon name="edit" :size="13"/>
                                 @endif
@@ -627,7 +644,7 @@
                         @elseif(empty($displayBalances))
 
                             <div class="cz-table-balance">
-                                —
+                                &mdash;
                             </div>
 
                         @endif
@@ -646,19 +663,33 @@
 
                     <div class="cz-table-actions">
 
-                        <a
-                            href="{{ route('send-form', [
+                        @if(($wallet['storage_type'] ?? null) === 'hot')
+                            <a
+                                href="{{ route('send-form', [
                                 'walletType' => 'wallet',
                                 'walletId' => $walletId,
                             ]) }}"
-                            class="cz-table-action"
-                        >
+                                class="cz-table-action"
+                            >
 
-                            <x-wallet-icon name="send" :size="17"/>
+                                <x-wallet-icon name="send" :size="17"/>
 
-                            Send
+                                Send
 
-                        </a>
+                            </a>
+                        @else
+                            @if(($wallet['storage_type'] ?? null) === 'cold' && Route::has('cold-payment.send'))
+<a class="cz-table-action" href="{{ route('cold-payment.send', ['walletId' => $wallet['id']]) }}">
+                                <x-wallet-icon name="send" :size="17"/>
+                                Send
+                            </a>
+@else
+<button type="button" class="cz-table-action" disabled title="Cold wallet signing is not available yet">
+                                <x-wallet-icon name="send" :size="17"/>
+                                Send
+                            </button>
+@endif
+                        @endif
 
                         <button
                             type="button"
@@ -754,6 +785,9 @@
 
                         <span class="cz-mobile-wallet-label">
                             {{ $walletName }}
+                            @if(($wallet['storage_type'] ?? null) === 'cold')
+                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle; margin-left: 6px;" role="img" aria-label="Cold Wallet"><title>Cold Wallet</title><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+                            @endif
                         </span>
 
                         @foreach($displayBalances as $asset => $value)
@@ -842,19 +876,33 @@
 
                     <div class="cz-mobile-wallet-actions">
 
-                        <a
-                            href="{{ route('send-form', [
+                        @if(($wallet['storage_type'] ?? null) === 'hot')
+                            <a
+                                href="{{ route('send-form', [
                                 'walletType' => 'wallet',
                                 'walletId' => $walletId,
                             ]) }}"
-                            class="btn btn-primary"
-                        >
+                                class="btn btn-primary"
+                            >
 
-                            <x-wallet-icon name="send" :size="17"/>
+                                <x-wallet-icon name="send" :size="17"/>
 
-                            Send
+                                Send
 
-                        </a>
+                            </a>
+                        @else
+                            @if(($wallet['storage_type'] ?? null) === 'cold' && Route::has('cold-payment.send'))
+<a class="btn btn-primary" href="{{ route('cold-payment.send', ['walletId' => $wallet['id']]) }}">
+                                <x-wallet-icon name="send" :size="17"/>
+                                Send
+                            </a>
+@else
+<button type="button" class="btn btn-primary" disabled title="Cold wallet signing is not available yet">
+                                <x-wallet-icon name="send" :size="17"/>
+                                Send
+                            </button>
+@endif
+                        @endif
 
                         <button
                             type="button"
@@ -1016,45 +1064,124 @@
 
                 <div wire:key="selector-{{ $wallet['id'] }}">
 
-                    <a
-                        class="cz-select-wallet"
-                        x-show="walletMode === 'send'"
-                        href="{{ route('send-form', [
+                    @if(($wallet['storage_type'] ?? null) === 'hot')
+                        <a
+                            class="cz-select-wallet"
+                            x-show="walletMode === 'send'"
+                            href="{{ route('send-form', [
                             'walletType' => 'wallet',
                             'walletId' => $wallet['id'],
                         ]) }}"
-                    >
+                        >
 
-                        <x-crypto-icon
-                            :asset="$isTron ? 'TRX' : 'ETH'"
-                            :size="38"
-                        />
+                            <x-crypto-icon
+                                :asset="$isTron ? 'TRX' : 'ETH'"
+                                :size="38"
+                            />
 
-                        <div class="cz-select-wallet-info">
+                            <div class="cz-select-wallet-info">
 
-                            <strong>
-                                {{ $wallet['label'] ?: $networkName . ' wallet' }}
-                            </strong>
+                                <strong>
+                                    {{ $wallet['label'] ?: $networkName . ' wallet' }}
+                                    @if(($wallet['storage_type'] ?? null) === 'cold')
+                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle; margin-left: 6px;" role="img" aria-label="Cold Wallet"><title>Cold Wallet</title><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+                                    @endif
+                                </strong>
 
-                            <span>{{ $wallet['number'] }}</span>
+                                <span>{{ $wallet['number'] }}</span>
 
-                            @foreach($wallet['balances'] ?? [] as $asset => $value)
+                                @foreach($wallet['balances'] ?? [] as $asset => $value)
 
-                                @if(bccomp((string) $value, '0', 18) > 0)
+                                    @if(bccomp((string) $value, '0', 18) > 0)
 
-                                    <span>
+                                        <span>
                                         {{ $value }} {{ $asset }}
                                     </span>
 
-                                @endif
+                                    @endif
 
-                            @endforeach
+                                @endforeach
 
-                        </div>
+                            </div>
 
-                        <x-wallet-icon name="right" :size="17"/>
+                            <x-wallet-icon name="right" :size="17"/>
 
-                    </a>
+                        </a>
+                    @else
+                        @if(($wallet['storage_type'] ?? null) === 'cold' && Route::has('cold-payment.send'))
+<a class="cz-select-wallet" x-show="walletMode === 'send'" href="{{ route('cold-payment.send', ['walletId' => $wallet['id']]) }}">
+
+                            <x-crypto-icon
+                                :asset="$isTron ? 'TRX' : 'ETH'"
+                                :size="38"
+                            />
+
+                            <div class="cz-select-wallet-info">
+
+                                <strong>
+                                    {{ $wallet['label'] ?: $networkName . ' wallet' }}
+                                    @if(($wallet['storage_type'] ?? null) === 'cold')
+                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle; margin-left: 6px;" role="img" aria-label="Cold Wallet"><title>Cold Wallet</title><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+                                    @endif
+                                </strong>
+
+                                <span>{{ $wallet['number'] }}</span>
+
+                                @foreach($wallet['balances'] ?? [] as $asset => $value)
+
+                                    @if(bccomp((string) $value, '0', 18) > 0)
+
+                                        <span>
+                                        {{ $value }} {{ $asset }}
+                                    </span>
+
+                                    @endif
+
+                                @endforeach
+
+                            </div>
+
+                            <span class="small">Sending unavailable</span>
+
+                        </a>
+@else
+<button type="button" class="cz-select-wallet" x-show="walletMode === 'send'" disabled title="Cold wallet signing is not available yet">
+
+                            <x-crypto-icon
+                                :asset="$isTron ? 'TRX' : 'ETH'"
+                                :size="38"
+                            />
+
+                            <div class="cz-select-wallet-info">
+
+                                <strong>
+                                    {{ $wallet['label'] ?: $networkName . ' wallet' }}
+                                    @if(($wallet['storage_type'] ?? null) === 'cold')
+                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle; margin-left: 6px;" role="img" aria-label="Cold Wallet"><title>Cold Wallet</title><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+                                    @endif
+                                </strong>
+
+                                <span>{{ $wallet['number'] }}</span>
+
+                                @foreach($wallet['balances'] ?? [] as $asset => $value)
+
+                                    @if(bccomp((string) $value, '0', 18) > 0)
+
+                                        <span>
+                                        {{ $value }} {{ $asset }}
+                                    </span>
+
+                                    @endif
+
+                                @endforeach
+
+                            </div>
+
+                            <span class="small">Sending unavailable</span>
+
+                        </button>
+@endif
+                    @endif
 
                     <button
                         type="button"
@@ -1072,6 +1199,9 @@
 
                             <strong>
                                 {{ $wallet['label'] ?: $networkName . ' wallet' }}
+                                @if(($wallet['storage_type'] ?? null) === 'cold')
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle; margin-left: 6px;" role="img" aria-label="Cold Wallet"><title>Cold Wallet</title><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+                                @endif
                             </strong>
 
                             <span>{{ $wallet['number'] }}</span>
@@ -1147,6 +1277,9 @@
 
                 <h4>
                     {{ $wallet['label'] ?: $networkName . ' wallet' }}
+                    @if(($wallet['storage_type'] ?? null) === 'cold')
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; vertical-align: middle; margin-left: 6px;" role="img" aria-label="Cold Wallet"><title>Cold Wallet</title><path d="M12 2v20 M4.2 7.5l15.6 9 M4.2 16.5l15.6-9 M9 4l3 3 3-3 M9 20l3-3 3 3 M3 11l4-1-1-4 M21 13l-4 1 1 4 M3 13l4 1-1 4 M21 11l-4-1 1-4"/></svg>
+                    @endif
                 </h4>
 
                 <div class="cz-receive-network">

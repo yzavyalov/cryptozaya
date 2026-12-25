@@ -17,11 +17,16 @@ class Wallet extends Model
         'network',
         'publicKey',
         'privateKey',
+        'storage_type',
     ];
 
     protected $hidden = [
         'privateKey',
     ];
+
+    public const STORAGE_HOT = 'hot';
+
+    public const STORAGE_COLD = 'cold';
 
     public function user()
     {
@@ -35,5 +40,15 @@ class Wallet extends Model
             'wallet_id',
             'id'
         );
+    }
+
+    public function isCold(): bool
+    {
+        return $this->storage_type === self::STORAGE_COLD;
+    }
+
+    public function isHot(): bool
+    {
+        return $this->storage_type === self::STORAGE_HOT;
     }
 }

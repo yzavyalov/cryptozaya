@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\Wallet;
 use App\Services\Ethereum\EthereumService;
+use App\Services\Operations\WalletBalanceSnapshot;
 use App\Services\Tron\TronService;
 use App\Services\WalletService;
 use Illuminate\Support\Facades\Auth;
@@ -11,6 +12,8 @@ use Illuminate\Support\Facades\Log;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use RuntimeException;
+use Throwable;
 
 class Mywallets extends Component
 {
@@ -18,28 +21,61 @@ class Mywallets extends Component
     public array $wallets = [];
 
     public string $search = '';
+
     public string $networkFilter = 'all';
+
     #[Locked]
     public ?int $editingWalletId = null;
 
     public string $walletLabel = '';
+
+    /*
+    |--------------------------------------------------------------------------
+    | Initialization
+    |--------------------------------------------------------------------------
+    */
 
     public function mount(): void
     {
         $this->refreshWallets();
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Security
+    |--------------------------------------------------------------------------
+    */
+
+    private function verifiedUserId(): int
+    {
+        abort_unless(
+            Auth::check() &&
+            (int) session('security_verified_user_id')
+            === (int) Auth::id(),
+            403
+        );
+
+        return (int) Auth::id();
+    }
+
     private function walletQuery()
     {
-        abort_unless(Auth::check() && (int) session('security_verified_user_id') === (int) Auth::id(), 403);
-
         return Wallet::query()
-            ->where('user_id', Auth::id())
+            ->where(
+                'user_id',
+                $this->verifiedUserId()
+            )
             ->where(function ($query) {
                 $query->whereNull('is_hidden')
                     ->orWhere('is_hidden', false);
             });
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Load wallets
+    |--------------------------------------------------------------------------
+    */
 
     private function loadWallets(): void
     {
@@ -49,6 +85,7 @@ class Mywallets extends Component
                 'number',
                 'label',
                 'network',
+                'storage_type',
                 'created_at',
             ])
             ->latest()
@@ -56,9 +93,22 @@ class Mywallets extends Component
             ->toArray();
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Load wallet balances
+    |--------------------------------------------------------------------------
+    |
+    | Hot and Cold wallets use the same balance reader.
+    | Private keys are not required to retrieve balances.
+    |
+    */
+
     private function loadWalletsBalancies(): void
     {
-        $reader = app(\App\Services\Operations\WalletBalanceSnapshot::class);
+        $reader = app(
+            WalletBalanceSnapshot::class
+        );
+
         foreach ($this->wallets as &$wallet) {
             $snapshot = $reader->readDetailed(strtolower($wallet['network']), $wallet['number']);
             $wallet['balances'] = [];
@@ -77,21 +127,33 @@ class Mywallets extends Component
             }
             $wallet['balance_error'] = !$snapshot || $wallet['unavailable_assets'] !== [];
         }
+
         unset($wallet);
     }
 
-    private function formatBalance(string $value): string
-    {
+    private function formatBalance(
+        string $value
+    ): string {
         if (str_contains($value, '.')) {
-            $value = rtrim(rtrim($value, '0'), '.');
+            $value = rtrim(
+                rtrim($value, '0'),
+                '.'
+            );
         }
 
         return $value === '' ? '0' : $value;
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Refresh wallet list
+    |--------------------------------------------------------------------------
+    */
+
     public function refreshWallets(): void
     {
         $this->loadWallets();
+
         $this->loadWalletsBalancies();
 
         unset(
@@ -101,17 +163,34 @@ class Mywallets extends Component
         );
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Total balances
+    |--------------------------------------------------------------------------
+    |
+    | Includes both Hot and Cold wallets.
+    | Only positive balances are displayed.
+    |
+    */
+
     #[Computed]
     public function totalBalances(): array
     {
         $totals = [];
 
         foreach ($this->wallets as $wallet) {
-            $network = strtolower($wallet['network']);
 
-            foreach ($wallet['balances'] ?? [] as $asset => $balance) {
+            $network = strtolower(
+                $wallet['network']
+            );
 
-                if (bccomp($balance, '0', 18) <= 0) {
+            foreach (
+                $wallet['balances'] ?? []
+                as $asset => $balance
+            ) {
+                if (
+                    bccomp($balance, '0', 18) <= 0
+                ) {
                     continue;
                 }
 
@@ -134,9 +213,10 @@ class Mywallets extends Component
         }
 
         foreach ($totals as &$total) {
-            $total['balance'] = $this->formatBalance(
-                $total['balance']
-            );
+            $total['balance'] =
+                $this->formatBalance(
+                    $total['balance']
+                );
         }
 
         unset($total);
@@ -144,63 +224,121 @@ class Mywallets extends Component
         return array_values($totals);
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Balance errors
+    |--------------------------------------------------------------------------
+    */
+
     #[Computed]
     public function hasBalanceErrors(): bool
     {
         return collect($this->wallets)
-            ->contains(fn ($wallet) =>
-            !empty($wallet['balance_error'])
+            ->contains(
+                fn ($wallet) =>
+                !empty($wallet['balance_error'])
             );
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Wallet search and network filter
+    |--------------------------------------------------------------------------
+    |
+    | Search supports wallet name, address,
+    | network and storage type.
+    |
+    */
 
     #[Computed]
     public function filteredWallets(): array
     {
-        $search = mb_strtolower(trim($this->search));
-        $network = strtolower($this->networkFilter);
+        $search = mb_strtolower(
+            trim($this->search)
+        );
+
+        $network = strtolower(
+            $this->networkFilter
+        );
 
         return collect($this->wallets)
-            ->filter(function (array $wallet) use ($search, $network) {
+            ->filter(
+                function (
+                    array $wallet
+                ) use ($search, $network) {
 
-                if (
-                    $network !== 'all' &&
-                    strtolower($wallet['network']) !== $network
-                ) {
-                    return false;
+                    if (
+                        $network !== 'all' &&
+                        strtolower(
+                            $wallet['network']
+                        ) !== $network
+                    ) {
+                        return false;
+                    }
+
+                    if ($search === '') {
+                        return true;
+                    }
+
+                    $storageType =
+                        $wallet['storage_type']
+                        ?? Wallet::STORAGE_HOT;
+
+                    $haystack = mb_strtolower(
+                        ($wallet['label'] ?? '') . ' ' .
+                        ($wallet['number'] ?? '') . ' ' .
+                        ($wallet['network'] ?? '') . ' ' .
+                        $storageType . ' wallet'
+                    );
+
+                    return str_contains(
+                        $haystack,
+                        $search
+                    );
                 }
-
-                if ($search === '') {
-                    return true;
-                }
-
-                $haystack = mb_strtolower(
-                    ($wallet['label'] ?? '') . ' ' .
-                    ($wallet['number'] ?? '') . ' ' .
-                    ($wallet['network'] ?? '')
-                );
-
-                return str_contains($haystack, $search);
-            })
+            )
             ->values()
             ->toArray();
     }
 
-    public function editLabel(int $walletId): void
-    {
+    /*
+    |--------------------------------------------------------------------------
+    | Edit wallet label
+    |--------------------------------------------------------------------------
+    */
+
+    public function editLabel(
+        int $walletId
+    ): void {
         $wallet = $this->walletQuery()
-            ->select(['id', 'label'])
+            ->select([
+                'id',
+                'label',
+            ])
             ->findOrFail($walletId);
 
         $this->resetValidation();
 
         $this->editingWalletId = $wallet->id;
-        $this->walletLabel = $wallet->label ?? '';
+
+        $this->walletLabel =
+            $wallet->label ?? '';
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Save wallet label
+    |--------------------------------------------------------------------------
+    */
 
     public function saveLabel(): void
     {
         $this->validate([
-            'walletLabel' => ['nullable', 'string', 'max:255'],
+            'walletLabel' => [
+                'nullable',
+                'string',
+                'max:255',
+            ],
         ]);
 
         if ($this->editingWalletId === null) {
@@ -208,23 +346,39 @@ class Mywallets extends Component
         }
 
         $wallet = $this->walletQuery()
-            ->findOrFail($this->editingWalletId);
+            ->findOrFail(
+                $this->editingWalletId
+            );
 
-        $label = trim($this->walletLabel);
+        $label = trim(
+            $this->walletLabel
+        );
 
         $wallet->update([
-            'label' => $label === '' ? null : $label,
+            'label' => $label === ''
+                ? null
+                : $label,
         ]);
 
-        $this->wallets = collect($this->wallets)
-            ->map(function (array $item) use ($wallet) {
+        $this->wallets = collect(
+            $this->wallets
+        )
+            ->map(
+                function (
+                    array $item
+                ) use ($wallet) {
 
-                if ((int) $item['id'] === (int) $wallet->id) {
-                    $item['label'] = $wallet->label;
+                    if (
+                        (int) $item['id']
+                        === (int) $wallet->id
+                    ) {
+                        $item['label'] =
+                            $wallet->label;
+                    }
+
+                    return $item;
                 }
-
-                return $item;
-            })
+            )
             ->values()
             ->toArray();
 
@@ -236,27 +390,58 @@ class Mywallets extends Component
     public function cancelEditLabel(): void
     {
         $this->editingWalletId = null;
+
         $this->walletLabel = '';
 
         $this->resetValidation();
     }
 
-    public function createWallet(string $blockchain): void
-    {
-        abort_unless(Auth::check() && (int) session('security_verified_user_id') === (int) Auth::id(), 403);
+    /*
+    |--------------------------------------------------------------------------
+    | Create Hot Wallet
+    |--------------------------------------------------------------------------
+    |
+    | This method creates ordinary Hot Wallets.
+    |
+    | Cold Wallets are generated in the browser
+    | and registered through ColdWalletController.
+    |
+    | Cold Wallet private keys must never be
+    | passed to this method.
+    |
+    */
 
-        $blockchain = strtolower($blockchain);
+    public function createWallet(
+        string $blockchain
+    ): void {
+        $userId = $this->verifiedUserId();
 
-        if (!in_array($blockchain, ['tron', 'ethereum'], true)) {
+        $blockchain = strtolower(
+            $blockchain
+        );
+
+        if (!in_array(
+            $blockchain,
+            ['tron', 'ethereum'],
+            true
+        )) {
             return;
         }
 
-        $this->resetErrorBag('walletAction');
+        $this->resetErrorBag(
+            'walletAction'
+        );
 
         try {
+
             $response = match ($blockchain) {
-                'tron' => app(TronService::class)->createWallet(),
-                'ethereum' => app(EthereumService::class)->createWallet(),
+                'tron' => app(
+                    TronService::class
+                )->createWallet(),
+
+                'ethereum' => app(
+                    EthereumService::class
+                )->createWallet(),
             };
 
             $newWallet = $response['wallet']
@@ -274,36 +459,85 @@ class Mywallets extends Component
 
             if (
                 !is_array($newWallet) ||
-                empty($newWallet['address'] ?? $newWallet['number'] ?? null)
+                empty(
+                    $newWallet['address']
+                    ?? $newWallet['number']
+                    ?? null
+                )
             ) {
-                throw new \RuntimeException(
-                    'Wallet address missing'
+                throw new RuntimeException(
+                    'Wallet address missing.'
                 );
             }
 
             $number = $newWallet['number']
                 ?? $newWallet['address'];
 
-            app(WalletService::class)->createWallet(
+            /*
+            |--------------------------------------------------------------------------
+            | Validate Hot Wallet key data
+            |--------------------------------------------------------------------------
+            */
+
+            if (
+                empty($newWallet['publicKey']) ||
+                empty($newWallet['encrypted_private_key'])
+            ) {
+                throw new RuntimeException(
+                    'Hot wallet key data missing.'
+                );
+            }
+
+            $encryptedPrivateKey = json_encode(
+                $newWallet['encrypted_private_key'],
+                JSON_THROW_ON_ERROR
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Save Hot Wallet
+            |--------------------------------------------------------------------------
+            */
+
+            $wallet = app(
+                WalletService::class
+            )->createWallet(
                 $blockchain,
                 $number,
                 $newWallet['hex'] ?? null,
-                $newWallet['publicKey'] ?? null,
-                isset($newWallet['encrypted_private_key'])
-                    ? json_encode(
-                    $newWallet['encrypted_private_key'],
-                    JSON_THROW_ON_ERROR
-                )
-                    : null,
-                Auth::id()
+                $newWallet['publicKey'],
+                $encryptedPrivateKey,
+                $userId
             );
 
-        } catch (\Throwable $e) {
+            /*
+            |--------------------------------------------------------------------------
+            | Verify storage type
+            |--------------------------------------------------------------------------
+            |
+            | Existing Cold Wallets must never
+            | be treated as newly created Hot Wallets.
+            |
+            */
 
-            Log::error('Wallet creation failed', [
-                'network' => $blockchain,
-                'exception' => get_class($e),
-            ]);
+            if (
+                !$wallet instanceof Wallet ||
+                !$wallet->isHot()
+            ) {
+                throw new RuntimeException(
+                    'Unexpected wallet storage type.'
+                );
+            }
+
+        } catch (Throwable $e) {
+
+            Log::error(
+                'Wallet creation failed',
+                [
+                    'network' => $blockchain,
+                    'exception' => get_class($e),
+                ]
+            );
 
             $this->addError(
                 'walletAction',
@@ -316,8 +550,19 @@ class Mywallets extends Component
         $this->refreshWallets();
     }
 
-    public function deleteWallet(int $walletId): void
-    {
+    /*
+    |--------------------------------------------------------------------------
+    | Hide wallet
+    |--------------------------------------------------------------------------
+    |
+    | Wallet records are not physically deleted.
+    | Both Hot and Cold Wallets remain in the database.
+    |
+    */
+
+    public function deleteWallet(
+        int $walletId
+    ): void {
         $wallet = $this->walletQuery()
             ->findOrFail($walletId);
 
@@ -325,15 +570,26 @@ class Mywallets extends Component
             'is_hidden' => true,
         ]);
 
-        if ($this->editingWalletId === $walletId) {
+        if (
+            $this->editingWalletId
+            === $walletId
+        ) {
             $this->cancelEditLabel();
         }
 
         $this->refreshWallets();
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Render
+    |--------------------------------------------------------------------------
+    */
+
     public function render()
     {
-        return view('livewire.mywallets');
+        return view(
+            'livewire.mywallets'
+        );
     }
 }

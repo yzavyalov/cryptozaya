@@ -4,21 +4,79 @@ namespace App\Services\Operations;
 use App\Services\Ethereum\EthereumService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Carbon;
+use Illuminate\Database\Query\Builder;
 
 class OutgoingReconciliationService
 {
+    /**
+     * Submitted operations keep the existing behavior. A cold operation may
+     * also have an expected hash before the network acknowledgement exists.
+     * Recover only rows linked to their consumed ticket, never unknown hot
+     * or merchant payments. A live processing claim gets five minutes grace.
+     */
+    public function candidates(): Builder
+    {
+        return DB::table('outgoing_transfer_attempts')
+            ->whereNotNull('tx_hash')
+            ->where(function (Builder $q) {
+                $q->where('status','submitted')->orWhere(function (Builder $cold) {
+                    $cold->where('source','manual')->where('wallet_type','wallet')
+                        ->whereNotNull('active_sender')
+                        ->where(function (Builder $state) {
+                            $state->where('status','unknown')->orWhere(function (Builder $processing) {
+                                $processing->where('status','processing')
+                                    ->where('updated_at','<=',now()->subMinutes(5));
+                            });
+                        })
+                        ->whereExists(function (Builder $ticket) {
+                            $ticket->selectRaw('1')->from('cold_payment_tickets')
+                                ->whereColumn('cold_payment_tickets.id','outgoing_transfer_attempts.id')
+                                ->whereColumn('cold_payment_tickets.user_id','outgoing_transfer_attempts.user_id')
+                                ->whereColumn('cold_payment_tickets.wallet_id','outgoing_transfer_attempts.wallet_id')
+                                ->whereNotNull('cold_payment_tickets.consumed_at');
+                        });
+                });
+            });
+    }
+
+    private function isCold(object $row): bool
+    {
+        return ($row->source??'manual')==='manual' && $row->wallet_type==='wallet'
+            && DB::table('cold_payment_tickets')->where('id',$row->id)
+                ->where('user_id',$row->user_id)->where('wallet_id',$row->wallet_id)
+                ->whereNotNull('consumed_at')->exists();
+    }
+
+    private function eligible(object $row): bool
+    {
+        if (!$row->tx_hash) return false;
+        if ($row->status==='submitted') return true;
+        if (!in_array($row->status,['unknown','processing'],true) ||
+            !$this->isCold($row) ||
+            $row->active_sender!==hash('sha256',$row->network.':'.$row->sender)) return false;
+        return $row->status==='unknown' ||
+            Carbon::parse($row->updated_at)->lte(now()->subMinutes(5));
+    }
+
     public function reconcile(object $row): bool
     {
-        if ($row->status !== 'submitted' || !$row->tx_hash) return false;
+        if (!$this->eligible($row)) return false;
+        $cold=$this->isCold($row);
         $status = match ($row->network) {
-            'ethereum' => $this->ethereum($row),
+            'ethereum' => $this->ethereum($row,$cold),
             'tron' => $this->tron($row),
             default => null,
         };
         if ($status === null) return false;
-        return DB::transaction(function () use ($row,$status) {
+        return DB::transaction(function () use ($row,$status,$cold) {
             $current=DB::table('outgoing_transfer_attempts')->where('id',$row->id)->lockForUpdate()->first();
-            if (!$current || $current->status!=='submitted' || $current->tx_hash!==$row->tx_hash || $current->request_hash!==$row->request_hash) return false;
+            if (!$current || !$this->eligible($current) || $this->isCold($current)!==$cold ||
+                $current->status!==$row->status || $current->tx_hash!==$row->tx_hash ||
+                $current->request_hash!==$row->request_hash) return false;
+            foreach (['network','sender','recipient','asset','amount','wallet_id','wallet_type','user_id','source','active_sender'] as $field) {
+                if (($current->$field??null)!==($row->$field??null)) return false;
+            }
             if (($current->source??'manual')==='merchant_api') {
                 $tx=DB::table('merchant_transactions')->where('id',$current->merchant_transaction_id)->where('merchant_id',$current->merchant_id)->lockForUpdate()->first();
                 if (!$tx || (int)$tx->status!==6 || (int)$tx->type_transactions!==2 || $tx->network!==$current->network || $tx->wallet_from!==$current->sender || $tx->wallet_to!==$current->recipient || TransferEvidence::units((string)$tx->sum,18)!==TransferEvidence::units((string)$current->amount,18) || CurrencyService::curencyForTronBlockchain(CurrencyService::tronDBNameToken($tx->currency_id)??'')!==$current->asset) return false;
@@ -29,10 +87,11 @@ class OutgoingReconciliationService
         });
     }
 
-    private function ethereum(object $row): ?string
+    private function ethereum(object $row,bool $cold): ?string
     {
         $tx=app(EthereumService::class)->getTransactionInfo($row->tx_hash);
         if (!is_array($tx) || ($tx['found']??false)!==true || ($tx['chain_id']??null)!=='1' || strtolower($tx['hash']??'')!==strtolower($row->tx_hash) || strtolower($tx['from']??'')!==strtolower($row->sender) || !is_int($tx['confirmations']??null) || $tx['confirmations']<64 || !is_int($tx['block_number']??null) || $tx['block_number']<1) return null;
+        if ($cold && ($tx['finalized']??false)!==true) return null;
         $from=TransferEvidence::hex($row->sender); $to=TransferEvidence::hex($row->recipient);
         $units=TransferEvidence::units((string)$row->amount,$row->asset==='ETH'?18:6);
         if (!$from || !$to || !$units || $units==='0') return null;
