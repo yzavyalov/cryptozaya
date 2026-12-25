@@ -1,10 +1,16 @@
 import { prepareEthereum } from '../services/cold-wallet.service.mjs';
 import { broadcastEthereum } from '../services/cold-wallet-broadcast.mjs';
+import { ownershipResponse } from '../../../scripts/cold-wallet/ownership-request.mjs';
 import { verifyRequest } from '../../../scripts/cold-wallet/gateway-intent.mjs';
 import { getProvider } from '../lib/provider.mjs';
 import { getTokenConfig } from '../../shared/tokens.mjs';
 
 export async function coldWalletRoutes(app) {
+    app.post('/cold-wallet/ownership', { bodyLimit: 16384 }, async (request, reply) => {
+        reply.header('Cache-Control', 'no-store');
+        const result = ownershipResponse(request.body, 'ethereum', process.env.COLD_WALLET_OWNERSHIP_ENABLED);
+        return reply.code(result.status).send(result.body);
+    });
     const route = (handler) => async (request,reply) => {
         reply.header('Cache-Control','no-store');
         if (process.env.COLD_WALLET_PREPARE_ENABLED!=='1') {

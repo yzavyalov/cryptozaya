@@ -2,9 +2,10 @@
 
 namespace App\Services\ColdWallet;
 
+use App\Services\Security\InternalHmac;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
-use Symfony\Component\Process\Process;
 use Throwable;
 
 class OwnershipVerifier
@@ -15,7 +16,7 @@ class OwnershipVerifier
         string $message,
         string $signature
     ): array {
-        if (!in_array(
+        if (!in_array($network, ['ethereum', 'tron'], true) || !in_array(
             $network,
             config('cold_wallet.networks', []),
             true
@@ -53,137 +54,54 @@ class OwnershipVerifier
             );
         }
 
-        $script = base_path(
-            'scripts/cold-wallet/verify-ownership.mjs'
-        );
+        $url = rtrim((string) config("services.$network.url"), '/');
+        $secret = (string) config("services.$network.secret");
 
-        if (!is_file($script)) {
-            throw new RuntimeException(
-                'Ownership verifier unavailable.'
-            );
+        // A fixed internal endpoint; never send proof or HMAC to a remote host.
+        if (!preg_match('~^http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}$~D', $url)
+            || strlen($secret) < 64) {
+            throw new RuntimeException('Ownership verifier unavailable.');
         }
 
+        $path = '/cold-wallet/ownership';
         $payload = json_encode([
             'network' => $network,
             'address' => $address,
             'message' => $message,
             'signature' => $signature,
-        ], JSON_THROW_ON_ERROR);
-
-        $environment = [];
-
-        if (PHP_OS_FAMILY === 'Windows') {
-            // Prevent inheritance of HTTP and application environment.
-            $inherited = array_merge(
-                getenv() ?: [],
-                $_SERVER,
-                $_ENV
-            );
-
-            foreach (array_keys($inherited) as $key) {
-                if (is_string($key)) {
-                    $environment[$key] = false;
-                }
-            }
-
-            // Preserve only required Windows environment variables.
-            foreach ([
-                         'SystemRoot',
-                         'WINDIR',
-                         'ComSpec',
-                         'PATH',
-                         'PATHEXT',
-                         'TEMP',
-                         'TMP',
-                         'SystemDrive',
-                     ] as $key) {
-                $value = getenv($key, true);
-
-                if (is_string($value) && $value !== '') {
-                    $environment[$key] = $value;
-                }
-            }
-        }
-
-        $process = new Process(
-            [
-                config('cold_wallet.node_binary'),
-                $script,
-            ],
-            base_path(),
-            $environment
-        );
-
-        $process->setTimeout(
-            (float) config(
-                'cold_wallet.verification_timeout',
-                10
-            )
-        );
-
-        $process->setInput($payload);
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
         try {
-            $process->run();
+            $response = Http::withHeaders(
+                InternalHmac::sign($secret, 'POST', $path, $payload)
+            )
+                ->acceptJson()
+                ->withoutRedirecting()
+                ->withOptions(['proxy' => ''])
+                ->connectTimeout(3)
+                ->timeout((float) config('cold_wallet.verification_timeout', 10))
+                ->withBody($payload, 'application/json')
+                ->post($url.$path);
 
-            if (!$process->isSuccessful()) {
-                $stderr = $process->getErrorOutput();
-
-                $result = json_decode(
-                    $process->getOutput(),
-                    true
-                );
-
-                Log::warning(
-                    'Cold wallet Node verifier failed.',
-                    [
-                        'network' => $network,
-                        'exit_code' => $process->getExitCode(),
-                        'node_binary' => config(
-                            'cold_wallet.node_binary'
-                        ),
-                        'proof_rejected' =>
-                            ($result['valid'] ?? null) === false,
-                        'module_not_found' =>
-                            str_contains($stderr, 'ERR_MODULE_NOT_FOUND'),
-                        'permission_denied' =>
-                            str_contains($stderr, 'EACCES'),
-                        'stderr_length' => strlen($stderr),
-
-                        'stderr' => app()->environment('local')
-                            ? substr($stderr, 0, 4000)
-                            : null,
-
-                        'stdout_length' => strlen(
-                            $process->getOutput()
-                        ),
-                    ]
-                );
-
-                throw new RuntimeException(
-                    'Ownership verification failed.'
-                );
+            $body = $response->json();
+            if (!$response->successful()
+                || !is_array($body)
+                || ($body['ok'] ?? null) !== true
+                || !is_array($body['data'] ?? null)) {
+                Log::warning('Cold wallet ownership gateway rejected.', [
+                    'network' => $network,
+                    'http_status' => $response->status(),
+                ]);
+                throw new RuntimeException('Ownership verification failed.');
             }
 
-            $result = json_decode(
-                $process->getOutput(),
-                true,
-                512,
-                JSON_THROW_ON_ERROR
-            );
-
+            $result = $body['data'];
         } catch (Throwable $e) {
-            Log::warning(
-                'Cold wallet ownership verification rejected.',
-                [
-                    'network' => $network,
-                    'exception' => get_class($e),
-                ]
-            );
-
-            throw new RuntimeException(
-                'Wallet ownership could not be verified.'
-            );
+            Log::warning('Cold wallet ownership verification rejected.', [
+                'network' => $network,
+                'exception' => get_class($e),
+            ]);
+            throw new RuntimeException('Wallet ownership could not be verified.');
         }
 
         if (
