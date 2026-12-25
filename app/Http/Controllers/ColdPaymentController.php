@@ -11,7 +11,18 @@ use Throwable;
 class ColdPaymentController extends Controller
 {
     private function user(Request $request): int {
-        abort_unless(config('cold_payment.enabled')===true && app()->environment('local'),404);
+        abort_unless(config('cold_payment.enabled')===true,404);
+
+        abort_unless(
+            $request->isSecure() ||
+            (
+                app()->environment('local') &&
+                in_array($request->getHost(), [
+                    'localhost', '127.0.0.1', '::1', '[::1]'
+                ], true)
+            ),
+            403
+        );
         $id=Auth::id();
         abort_unless($id && (int)$request->session()->get('security_verified_user_id')===(int)$id,403);
         return (int)$id;

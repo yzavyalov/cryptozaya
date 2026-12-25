@@ -11,7 +11,22 @@ class ColdPaymentPageController extends Controller
 {
     public function show(Request $request,int $walletId): Response
     {
-        abort_unless(app()->environment('local'),404);
+        abort_unless(
+            app()->environment('local') ||
+            config('cold_payment.enabled') === true,
+            404
+        );
+
+        abort_unless(
+            $request->isSecure() ||
+            (
+                app()->environment('local') &&
+                in_array($request->getHost(), [
+                    'localhost', '127.0.0.1', '::1', '[::1]'
+                ], true)
+            ),
+            403
+        );
         $userId=Auth::id();
         abort_unless($userId && (int)$request->session()->get('security_verified_user_id')===(int)$userId,403);
 
@@ -20,6 +35,13 @@ class ColdPaymentPageController extends Controller
             ->where(fn($q)=>$q->whereNull('is_hidden')->orWhere('is_hidden',false))
             ->select(['id','network','number','label'])->firstOrFail();
         abort_unless(in_array($wallet->network,['ethereum','tron'],true),404);
+
+        abort_if(
+            is_file(public_path('hot')) ||
+            !is_file(public_path('build/manifest.json')),
+            503,
+            'Cold wallet requires compiled frontend assets.'
+        );
 
         $csp=implode('; ',[
             "default-src 'none'",

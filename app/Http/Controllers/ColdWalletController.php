@@ -15,6 +15,22 @@ class ColdWalletController extends Controller
 {
     private function verifiedUserId(Request $request): int
     {
+        abort_unless(
+            config('cold_wallet.registration_enabled') === true,
+            404
+        );
+
+        abort_unless(
+            $request->isSecure() ||
+            (
+                app()->environment('local') &&
+                in_array($request->getHost(), [
+                    'localhost', '127.0.0.1', '::1', '[::1]'
+                ], true)
+            ),
+            403
+        );
+
         $userId = Auth::id();
 
         abort_unless(
@@ -31,6 +47,13 @@ class ColdWalletController extends Controller
     public function index(Request $request): Response
     {
         $this->verifiedUserId($request);
+
+        abort_if(
+            is_file(public_path('hot')) ||
+            !is_file(public_path('build/manifest.json')),
+            503,
+            'Cold wallet requires compiled frontend assets.'
+        );
 
         $csp = implode('; ', [
             "default-src 'none'",

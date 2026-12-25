@@ -4,7 +4,7 @@ use App\Http\Controllers\ColdPaymentPageController;
 use Illuminate\Support\Facades\Route;
 
 // This file is loaded from routes/web.php, which already uses web middleware.
-if (app()->environment('local')) {
+if (app()->environment('local') || config('cold_payment.enabled') === true) {
     Route::middleware('cabinet')->prefix('cold-payment')->name('cold-payment.')->group(function () {
         Route::get('/{walletId}/send',[ColdPaymentPageController::class,'show'])
             ->whereNumber('walletId')->name('send');

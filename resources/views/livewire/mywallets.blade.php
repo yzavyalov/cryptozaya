@@ -314,7 +314,7 @@
 
                 </li>
 
-                @if(Route::has('cold-wallet.index'))
+                @if(config('cold_wallet.registration_enabled') === true && Route::has('cold-wallet.index'))
                     <li><hr class="dropdown-divider"></li>
                     <li>
                         <a href="{{ route('cold-wallet.index') }}"
@@ -678,7 +678,7 @@
 
                             </a>
                         @else
-                            @if(($wallet['storage_type'] ?? null) === 'cold' && Route::has('cold-payment.send'))
+                            @if(($wallet['storage_type'] ?? null) === 'cold' && (app()->environment('local') || config('cold_payment.enabled') === true) && Route::has('cold-payment.send'))
 <a class="cz-table-action" href="{{ route('cold-payment.send', ['walletId' => $wallet['id']]) }}">
                                 <x-wallet-icon name="send" :size="17"/>
                                 Send
@@ -891,7 +891,7 @@
 
                             </a>
                         @else
-                            @if(($wallet['storage_type'] ?? null) === 'cold' && Route::has('cold-payment.send'))
+                            @if(($wallet['storage_type'] ?? null) === 'cold' && (app()->environment('local') || config('cold_payment.enabled') === true) && Route::has('cold-payment.send'))
 <a class="btn btn-primary" href="{{ route('cold-payment.send', ['walletId' => $wallet['id']]) }}">
                                 <x-wallet-icon name="send" :size="17"/>
                                 Send
@@ -1108,7 +1108,7 @@
 
                         </a>
                     @else
-                        @if(($wallet['storage_type'] ?? null) === 'cold' && Route::has('cold-payment.send'))
+                        @if(($wallet['storage_type'] ?? null) === 'cold' && (app()->environment('local') || config('cold_payment.enabled') === true) && Route::has('cold-payment.send'))
 <a class="cz-select-wallet" x-show="walletMode === 'send'" href="{{ route('cold-payment.send', ['walletId' => $wallet['id']]) }}">
 
                             <x-crypto-icon

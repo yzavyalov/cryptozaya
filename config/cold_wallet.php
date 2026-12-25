@@ -2,6 +2,11 @@
 
 return [
 
+    'registration_enabled' => env(
+        'COLD_WALLET_REGISTRATION_ENABLED',
+        env('APP_ENV', 'production') === 'local'
+    ),
+
     /*
     |--------------------------------------------------------------------------
     | Node.js executable

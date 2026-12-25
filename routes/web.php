@@ -83,7 +83,7 @@ Route::middleware(['cabinet'])->group(function (){
 |--------------------------------------------------------------------------
 */
 
-    if (app()->environment('local')) {
+    if (config('cold_wallet.registration_enabled') === true) {
         Route::prefix('cold-wallet')
             ->name('cold-wallet.')
             ->group(function () {
