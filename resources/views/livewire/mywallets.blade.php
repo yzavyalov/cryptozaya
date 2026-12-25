@@ -614,8 +614,15 @@
                         @if(!empty($wallet['balance_error']))
 
                             <div class="cz-balance-unavailable">
-                                Unavailable: {{ implode(', ', $wallet['unavailable_assets'] ?? []) ?: 'network' }}
+                                Live balance unavailable: {{ implode(', ', $wallet['unavailable_assets'] ?? []) ?: 'network' }}
                             </div>
+
+                            @foreach($wallet['stale_balances'] ?? [] as $asset => $reading)
+                                <div class="cz-balance-unavailable" style="display: block;">
+                                    Last known: {{ $reading['balance'] }} {{ $asset }}
+                                    ({{ \Carbon\Carbon::createFromTimestamp($reading['observed_at'], 'UTC')->format('d.m.Y H:i') }} UTC, stale)
+                                </div>
+                            @endforeach
 
                         @elseif(empty($displayBalances))
 
@@ -760,8 +767,15 @@
                         @if(!empty($wallet['balance_error']))
 
                             <span class="cz-balance-unavailable">
-                                Unavailable: {{ implode(', ', $wallet['unavailable_assets'] ?? []) ?: 'network' }}
+                                Live balance unavailable: {{ implode(', ', $wallet['unavailable_assets'] ?? []) ?: 'network' }}
                             </span>
+
+                            @foreach($wallet['stale_balances'] ?? [] as $asset => $reading)
+                                <span class="cz-balance-unavailable" style="display: block;">
+                                    Last known: {{ $reading['balance'] }} {{ $asset }}
+                                    ({{ \Carbon\Carbon::createFromTimestamp($reading['observed_at'], 'UTC')->format('d.m.Y H:i') }} UTC, stale)
+                                </span>
+                            @endforeach
 
                         @endif
 

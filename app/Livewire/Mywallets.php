@@ -60,10 +60,22 @@ class Mywallets extends Component
     {
         $reader = app(\App\Services\Operations\WalletBalanceSnapshot::class);
         foreach ($this->wallets as &$wallet) {
-            $snapshot = $reader->read(strtolower($wallet['network']), $wallet['number']);
-            $wallet['balances'] = array_filter($snapshot, fn ($value) => $value !== null);
-            $wallet['balance_error'] = !$snapshot || in_array(null, $snapshot, true);
-            $wallet['unavailable_assets'] = array_keys(array_filter($snapshot, fn ($value) => $value === null));
+            $snapshot = $reader->readDetailed(strtolower($wallet['network']), $wallet['number']);
+            $wallet['balances'] = [];
+            $wallet['stale_balances'] = [];
+            $wallet['unavailable_assets'] = [];
+
+            foreach ($snapshot as $asset => $reading) {
+                if ($reading['status'] === 'fresh') {
+                    $wallet['balances'][$asset] = $reading['balance'];
+                } else {
+                    $wallet['unavailable_assets'][] = $asset;
+                    if ($reading['status'] === 'stale') {
+                        $wallet['stale_balances'][$asset] = $reading;
+                    }
+                }
+            }
+            $wallet['balance_error'] = !$snapshot || $wallet['unavailable_assets'] !== [];
         }
         unset($wallet);
     }
