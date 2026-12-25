@@ -19,6 +19,12 @@ Route::middleware(['cabinet'])->group(function (){
     Route::get('/cabinet', [PageController::class, 'cabinet'])->name('cabinet');
     Route::post('/logout', LogoutController::class)->name('logout');
     Route::get('/documentation',[PageController::class,'documentation'])->name('documentation');
+    Route::get('/cold-wallet-guide/recovery-download', [\App\Http\Controllers\ColdWalletGuideController::class, 'download'])
+        ->name('cold-wallet.guide.download');
+    Route::get('/cold-wallet-guide/{language?}', [\App\Http\Controllers\ColdWalletGuideController::class, 'show'])
+        ->whereIn('language', ['en', 'ru'])
+        ->name('cold-wallet.guide');
+
 
     //Registration
     //users

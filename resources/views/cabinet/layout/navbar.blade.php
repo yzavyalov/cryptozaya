@@ -117,6 +117,18 @@
 
             </a>
 
+            <a
+                href="{{ route('cold-wallet.guide') }}"
+                class="cz-nav-link {{ request()->routeIs('cold-wallet.guide*') ? 'active' : '' }}"
+                @if(request()->routeIs('cold-wallet.guide*')) aria-current="page" @endif
+            >
+                <svg viewBox="0 0 24 24">
+                    <path d="M4 20V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1 0-4h14"/>
+                    <path d="M12 6v8M8.5 8l7 4M15.5 8l-7 4"/>
+                </svg>
+                <span>Cold wallet guide</span>
+            </a>
+
             <div class="cz-nav-label">
                 Business
             </div>
