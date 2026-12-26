@@ -1,0 +1,10 @@
+config/queue.php
+config/merchant_processing.php
+routes/console.php
+database/migrations/2026_12_26_160000_create_merchant_processing_tasks_table.php
+app/Services/Operations/Processing/MerchantProcessingSources.php
+app/Services/Operations/Processing/MerchantProcessingTasks.php
+app/Jobs/Merchant/RunMerchantProcessingTask.php
+app/Console/Commands/DispatchMerchantProcessing.php
+tests/Feature/MerchantProcessingTasksTest.php
+README-MERCHANT-PROCESSING-01.md

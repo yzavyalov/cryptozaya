@@ -1,0 +1,153 @@
+<?php
+
+namespace App\Services\Operations\Processing;
+
+use App\Jobs\Merchant\RunMerchantProcessingTask;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+final class MerchantProcessingTasks
+{
+    public function __construct(private MerchantProcessingSources $sources)
+    {
+    }
+
+    public function discover(int $limit): int
+    {
+        if (!config('merchant_processing.enabled')) {
+            return 0;
+        }
+        $count = 0;
+        $groups = [];
+        foreach (['tron', 'ethereum'] as $network) {
+            $groups[] = [MerchantProcessingSources::VERIFY, $network];
+            $groups[] = [MerchantProcessingSources::RECONCILE, $network];
+        }
+        if (config('merchant_callbacks.enabled')) {
+            $groups[] = [MerchantProcessingSources::CALLBACK, null];
+        }
+        foreach ($groups as [$kind, $network]) {
+            foreach ($this->sources->undiscovered($kind, $network, $limit) as $row) {
+                DB::table('merchant_processing_tasks')->upsert([[
+                    'kind' => $kind, 'subject_id' => (string) $row->id,
+                    'queue' => MerchantProcessingSources::queue($kind, $network),
+                    'state' => 'ready', 'next_attempt_at' => now(),
+                    'created_at' => now(), 'updated_at' => now(),
+                ]], ['kind', 'subject_id'], ['subject_id']);
+                ++$count;
+            }
+        }
+
+        return $count;
+    }
+
+    private function due(Builder $query): Builder
+    {
+        return $query->where(function (Builder $q) {
+            $q->where(function (Builder $q) {
+                $q->whereIn('state', ['ready', 'retry'])->where('next_attempt_at', '<=', now());
+            })->orWhere(function (Builder $q) {
+                $q->whereIn('state', ['queued', 'running'])->where('lease_until', '<=', now());
+            });
+        });
+    }
+
+    /** Database queue + journal lease commit atomically on the same connection. */
+    public function dispatch(int $limit): int
+    {
+        if (!config('merchant_processing.enabled')) {
+            return 0;
+        }
+        $config = config('queue.connections.merchant-processing');
+        if (($config['driver'] ?? null) !== 'database'
+            || ($config['connection'] ?? null) !== null
+            || ($config['table'] ?? null) !== 'jobs'
+            || ($config['after_commit'] ?? true) !== false
+            || (int) ($config['retry_after'] ?? 0) <= 120
+            || DB::transactionLevel() !== 0) {
+            throw new RuntimeException('Merchant processing queue configuration is unsafe.');
+        }
+
+        $count = 0;
+        // Per-queue budget: a backlog in one network cannot exhaust dispatch capacity for another.
+        $perQueue = max(1, intdiv($limit, count(MerchantProcessingSources::queues())));
+        foreach (MerchantProcessingSources::queues() as $queue) {
+            if ($queue === 'merchant-webhooks' && !config('merchant_callbacks.enabled')) {
+                continue;
+            }
+            $ids = $this->due(DB::table('merchant_processing_tasks')->where('queue', $queue))
+                ->orderBy('id')->limit($perQueue)->pluck('id');
+            foreach ($ids as $id) {
+                $queued = DB::transaction(function () use ($id, $queue) {
+                    $row = $this->due(DB::table('merchant_processing_tasks')->where('id', $id)->where('queue', $queue))
+                        ->lockForUpdate()->first();
+                    if (!$row) {
+                        return false;
+                    }
+                    $token = (string) Str::uuid();
+                    DB::table('merchant_processing_tasks')->where('id', $id)->update([
+                        'state' => 'queued', 'lease_token' => $token,
+                        'lease_until' => now()->addMinutes(15), 'next_attempt_at' => null,
+                        'updated_at' => now(),
+                    ]);
+                    Queue::connection('merchant-processing')->pushOn($queue, new RunMerchantProcessingTask((int) $id, $token));
+                    return true;
+                }, 3);
+                if ($queued) {
+                    ++$count;
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    public function run(int $id, string $token): void
+    {
+        if (!config('merchant_processing.enabled')) {
+            return;
+        }
+        $row = DB::transaction(function () use ($id, $token) {
+            $row = DB::table('merchant_processing_tasks')->where('id', $id)
+                ->where('state', 'queued')->where('lease_token', $token)
+                ->where('lease_until', '>', now())->lockForUpdate()->first();
+            if (!$row) {
+                return null;
+            }
+            DB::table('merchant_processing_tasks')->where('id', $id)->update([
+                'state' => 'running', 'attempts' => DB::raw('attempts + 1'),
+                'lease_until' => now()->addMinutes(4), 'updated_at' => now(),
+            ]);
+            return $row;
+        });
+        if (!$row) {
+            return; // Old or duplicate transport job; it no longer owns the task.
+        }
+        $result = 'retry';
+        $reason = 'not_ready';
+        try {
+            $result = $this->sources->execute($row->kind, $row->subject_id);
+            $reason = match ($result) {
+                'done' => 'completed',
+                'review' => 'source_requires_review',
+                default => 'not_ready',
+            };
+        } catch (Throwable) {
+            // Do not store provider response bodies, credentials or exception messages.
+            $result = 'retry';
+            $reason = 'processing_error';
+        }
+
+        $delay = min(900, 15 * (2 ** min(6, (int) $row->attempts)));
+        DB::table('merchant_processing_tasks')->where('id', $id)->where('state', 'running')
+            ->where('lease_token', $token)->update([
+                'state' => $result, 'last_result' => $reason,
+                'next_attempt_at' => $result === 'retry' ? now()->addSeconds($delay) : null,
+                'lease_until' => null, 'lease_token' => null, 'updated_at' => now(),
+            ]);
+    }
+}

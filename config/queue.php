@@ -43,6 +43,17 @@ return [
             'after_commit' => false,
         ],
 
+        // Dedicated transactional queue: the task claim and jobs insert
+        // must commit on the same default database connection.
+        'merchant-processing' => [
+            'driver' => 'database',
+            'connection' => null,
+            'table' => 'jobs',
+            'queue' => 'merchant-processing',
+            'retry_after' => 180,
+            'after_commit' => false,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),
