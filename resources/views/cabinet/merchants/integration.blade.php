@@ -10,6 +10,7 @@
             {{ \App\Http\Enums\MerchantStatusEnum::tryFrom((int)$owner->status)?->label() ?? 'Unknown' }}
         </span>
     </div>
+    <nav class="nav nav-pills mb-4"><a class="nav-link active" href="{{ route('merchant.integration',$owner->id) }}">Integration</a><a class="nav-link" href="{{ route('merchant.finance',$owner->id) }}">Finance</a></nav>
     @if(session('merchant_notice'))
         <div class="alert alert-success">{{ session('merchant_notice') }}</div>
     @endif

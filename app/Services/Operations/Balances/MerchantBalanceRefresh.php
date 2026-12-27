@@ -3,6 +3,7 @@
 namespace App\Services\Operations\Balances;
 
 use App\Services\Operations\OutgoingPreflight;
+use App\Services\Merchants\MerchantFinanceAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Support\Carbon;
@@ -12,11 +13,12 @@ final class MerchantBalanceRefresh
     public function __construct(private MerchantBalanceProvider $provider) {}
 
     /** Durable request per wallet and asset; repeated scheduling returns existing ID. No RPC. */
-    public function request(int $merchantId,int $walletId,string $asset): string
+    public function request(int $merchantId,int $walletId,string $asset,?int $actor=null): string
     {
         if (!MerchantBalancePolicy::refreshEnabled()) throw new \RuntimeException('Balance refresh disabled.');
-        return DB::transaction(function () use ($merchantId,$walletId,$asset) {
+        return DB::transaction(function () use ($merchantId,$walletId,$asset,$actor) {
             $wallet=MerchantBalancePolicy::wallet($merchantId,$walletId);
+            MerchantFinanceAccess::assertLocked($actor,$merchantId);
             if (!$wallet || !isset(MerchantBalancePolicy::assets($wallet->network)[$asset])) throw new \RuntimeException('Wallet unavailable.');
             $key=hash('sha256',$walletId.':'.$asset);
             $existing=DB::table('merchant_balance_refreshes')->where('active_key',$key)->lockForUpdate()->first();

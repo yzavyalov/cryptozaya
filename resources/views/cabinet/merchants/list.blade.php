@@ -17,6 +17,7 @@
                         </span>
                     </div>
                     <a class="btn btn-outline-primary mt-auto" href="{{ route('merchant.integration',$merchant->id) }}">Open merchant</a>
+                    <a class="btn btn-primary" href="{{ route('merchant.finance',$merchant->id) }}">Finance</a>
                 </div>
             </section>
         </div>

@@ -2,6 +2,7 @@
 namespace App\Services\Operations\Funding;
 
 use App\Services\Operations\Balances\MerchantBalancePolicy;
+use App\Services\Merchants\MerchantFinanceAccess;
 use App\Services\Operations\Balances\MerchantPayoutReservations;
 use App\Services\Operations\Ledger\MerchantFinalizedBalanceProvider;
 use App\Services\Operations\OutgoingPreflight;
@@ -33,12 +34,13 @@ final class MerchantFundingRequests
         return DB::table('merchant_funding_requests')->where('id',$id)->first();
     }
 
-    public function manual(int $merchant,string $network,string $asset,string $amount,string $request): object
+    public function manual(int $merchant,string $network,string $asset,string $amount,string $request,?int $actor=null): object
     {
         $this->requireEnabled();
         if ($request==='' || strlen($request)>255) throw new RuntimeException('Invalid request ID.');
-        return DB::transaction(function () use ($merchant,$network,$asset,$amount,$request) {
+        return DB::transaction(function () use ($merchant,$network,$asset,$amount,$request,$actor) {
             [$main,$payout]=MerchantFundingPolicy::wallets($merchant,$network);
+            MerchantFinanceAccess::assertLocked($actor,$merchant);
             $units=MerchantFundingPolicy::units($network,$asset,$amount,$payout->address);
             $key=hash('sha256',$request);
             $old=DB::table('merchant_funding_requests')->where('merchant_id',$merchant)->where('request_key',$key)->lockForUpdate()->first();
@@ -52,20 +54,23 @@ final class MerchantFundingRequests
         },3);
     }
 
-    public function configure(int $merchant,string $network,string $asset,string $minimum,string $target,bool $automatic): int
+    public function configure(int $merchant,string $network,string $asset,string $minimum,string $target,bool $automatic,?int $actor=null,?int $expectedRevision=null): int
     {
         $this->requireEnabled();
-        return DB::transaction(function () use ($merchant,$network,$asset,$minimum,$target,$automatic) {
+        return DB::transaction(function () use ($merchant,$network,$asset,$minimum,$target,$automatic,$actor,$expectedRevision) {
             [$main,$payout]=MerchantFundingPolicy::wallets($merchant,$network);
+            MerchantFinanceAccess::assertLocked($actor,$merchant);
             $min=MerchantFundingPolicy::units($network,$asset,$minimum,$payout->address);
             $max=MerchantFundingPolicy::units($network,$asset,$target,$payout->address);
             if ($min===$max || !OutgoingPreflight::sufficient($max,$min)) throw new RuntimeException('Target must exceed minimum.');
             $base=$this->base($main,$payout,$asset);
             $old=DB::table('merchant_funding_policies')->where('merchant_id',$merchant)->where('network',$network)->where('asset',$asset)->lockForUpdate()->first();
+            if ($actor!==null && ($expectedRevision===null || $expectedRevision!==(int)($old->revision??0))) throw new RuntimeException('Funding policy changed; reload.');
             $fields=$base+['minimum_units'=>$min,'target_units'=>$max,'automatic'=>$automatic,'next_check_at'=>now(),'updated_at'=>now()];
             if ($old) {
                 if (!MerchantFundingPolicy::identity($old,[$main,$payout])) throw new RuntimeException('Policy wallet identity changed.');
                 DB::table('merchant_funding_policies')->where('id',$old->id)->update($fields+['revision'=>(int)$old->revision+1]);
+                if (!$automatic) $this->cancelUnclaimed((int)$old->id);
                 return (int)$old->id;
             }
             return (int)DB::table('merchant_funding_policies')->insertGetId($fields+['created_at'=>now()]);
@@ -73,16 +78,22 @@ final class MerchantFundingRequests
     }
 
     /** Emergency off is permitted even if planning has been disabled globally. */
-    public function disable(int $merchant,string $network,string $asset): void
+    public function disable(int $merchant,string $network,string $asset,?int $actor=null): void
     {
-        DB::transaction(function () use ($merchant,$network,$asset) {
+        DB::transaction(function () use ($merchant,$network,$asset,$actor) {
             DB::table('merchants')->where('id',$merchant)->lockForUpdate()->first(['id']);
+            MerchantFinanceAccess::assertLocked($actor,$merchant);
             $p=DB::table('merchant_funding_policies')->where('merchant_id',$merchant)->where('network',$network)->where('asset',$asset)->lockForUpdate()->first();
             if (!$p) throw new RuntimeException('Funding policy unavailable.');
             DB::table('merchant_funding_policies')->where('id',$p->id)->update(['automatic'=>false,'revision'=>(int)$p->revision+1,'updated_at'=>now()]);
-            $rows=DB::table('merchant_funding_requests')->where('policy_id',$p->id)->whereIn('state',['checking','planned'])->lockForUpdate()->get();
-            foreach ($rows as $r) if (!DB::table('merchant_funding_transfers')->where('funding_request_id',$r->id)->exists()) self::finish($r,'cancelled');
+            $this->cancelUnclaimed((int)$p->id);
         },3);
+    }
+
+    private function cancelUnclaimed(int $policy): void
+    {
+        $rows=DB::table('merchant_funding_requests')->where('policy_id',$policy)->whereIn('state',['checking','planned'])->lockForUpdate()->get();
+        foreach ($rows as $r) if (!DB::table('merchant_funding_transfers')->where('funding_request_id',$r->id)->exists()) self::finish($r,'cancelled');
     }
 
     /** No provider work in the scheduler. One durable check per main wallet. */
@@ -127,10 +138,11 @@ final class MerchantFundingRequests
             'active_wallet_id'=>in_array($state,['cancelled','not_needed','confirmed','failed'],true)?null:$r->main_wallet_id,'updated_at'=>now()]);
     }
 
-    public function cancel(int $merchant,string $id): bool
+    public function cancel(int $merchant,string $id,?int $actor=null): bool
     {
-        return DB::transaction(function () use ($merchant,$id) {
+        return DB::transaction(function () use ($merchant,$id,$actor) {
             DB::table('merchants')->where('id',$merchant)->lockForUpdate()->first(['id']);
+            MerchantFinanceAccess::assertLocked($actor,$merchant);
             $r=DB::table('merchant_funding_requests')->where('merchant_id',$merchant)->where('id',$id)->lockForUpdate()->first();
             if (!$r || !in_array($r->state,['checking','planned'],true) || DB::table('merchant_funding_transfers')->where('funding_request_id',$id)->exists()) return false;
             self::finish($r,'cancelled');

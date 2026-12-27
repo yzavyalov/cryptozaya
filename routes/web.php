@@ -47,6 +47,14 @@ Route::middleware(['cabinet'])->group(function (){
     Route::post('/my-merchants/{merchant}/token/{action}', [\App\Http\Controllers\MerchantCabinetController::class,'token'])
         ->whereNumber('merchant')->whereIn('action',['issue','reveal','download'])->middleware('throttle:6,1')->name('merchant.token');
 
+    Route::get('/my-merchants/{merchant}/finance', [\App\Http\Controllers\MerchantFinanceController::class,'index'])
+        ->whereNumber('merchant')->name('merchant.finance');
+    Route::post('/my-merchants/{merchant}/finance/wallet', [\App\Http\Controllers\MerchantFinanceController::class,'provision'])
+        ->whereNumber('merchant')->middleware('throttle:6,1')->name('merchant.finance.wallet');
+    Route::post('/my-merchants/{merchant}/finance/refresh', [\App\Http\Controllers\MerchantFinanceController::class,'refresh'])
+        ->whereNumber('merchant')->middleware('throttle:30,1')->name('merchant.finance.refresh');
+    Route::post('/my-merchants/{merchant}/finance/funding/{action}', [\App\Http\Controllers\MerchantFinanceController::class,'funding'])
+        ->whereNumber('merchant')->whereIn('action',['manual','configure','disable','cancel'])->middleware('throttle:6,1')->name('merchant.finance.funding');
     Route::get('/all-merchants',[MerchantController::class,'allMerchants'])->middleware(\App\Http\Middleware\CabinetAdmin::class)->name('all-merchants');
     Route::get('/all-merchant-transactions',[MerchantController::class,'transcationHistory'])->name('all-merchant-transactions');
     Route::get('/all-merchant-deposits',[MerchantController::class,'allDeposits'])->name('all-deposits');

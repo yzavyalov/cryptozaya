@@ -32,7 +32,7 @@ class PageController extends Controller
 
     public function merchantMainWallet()
     {
-        return view('cabinet.operations.main-merchant-wallets');
+        return redirect()->route('my-merchants');
     }
 
 }
