@@ -25,6 +25,7 @@ return [
     // 05A: observational snapshots and internal holds; no payout executor.
     'balance_refresh' => env('MERCHANT_BALANCE_REFRESH_ENABLED', false),
     'payout_reservations' => env('MERCHANT_PAYOUT_RESERVATIONS_ENABLED', false),
+    'financial_ledger' => env('MERCHANT_FINANCIAL_LEDGER_ENABLED', false),
     'balance_snapshot_seconds' => (int) env('MERCHANT_BALANCE_SNAPSHOT_SECONDS', 120),
     'deposit_expiry_minutes' => (int) env('MERCHANT_DEPOSIT_EXPIRY_MINUTES', 0),
     'discovery_limit' => (int) env('MERCHANT_PROCESSING_DISCOVERY_LIMIT', 200),

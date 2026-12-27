@@ -4,6 +4,7 @@ namespace App\Services\Operations\Processing;
 
 use App\Jobs\Merchant\RunMerchantProcessingTask;
 use App\Services\Operations\Balances\MerchantBalancePolicy;
+use App\Services\Operations\Ledger\MerchantLedgerPolicy;
 use App\Services\Operations\Fees\MerchantFeePolicy;
 use App\Services\Operations\Fees\MerchantFeeExecutor;
 use App\Services\Operations\Sweep\MerchantSweepExecutor;
@@ -30,6 +31,7 @@ final class MerchantProcessingTasks
         foreach (['tron', 'ethereum'] as $network) {
             $groups[] = [MerchantProcessingSources::VERIFY, $network];
             if (MerchantBalancePolicy::refreshEnabled()) $groups[] = [MerchantProcessingSources::BALANCE_REFRESH,$network];
+            if (MerchantLedgerPolicy::enabled()) foreach ([MerchantProcessingSources::LEDGER_CHECKPOINT,MerchantProcessingSources::LEDGER_INCOMING,MerchantProcessingSources::LEDGER_OUTGOING] as $kind) $groups[]=[$kind,$network];
             if (config('merchant_processing.credit_deposits')) {
                 $groups[] = [MerchantProcessingSources::CREDIT, $network];
             }

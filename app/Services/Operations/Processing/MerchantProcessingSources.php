@@ -3,6 +3,9 @@
 namespace App\Services\Operations\Processing;
 
 use App\Services\Operations\IncomingVerificationService;
+use App\Services\Operations\Ledger\MerchantLedgerPolicy;
+use App\Services\Operations\Ledger\MerchantLedgerCheckpoints;
+use App\Services\Operations\Ledger\MerchantLedgerMovements;
 use App\Services\Operations\Balances\MerchantBalancePolicy;
 use App\Services\Operations\Balances\MerchantBalanceRefresh;
 use App\Services\Operations\Fees\MerchantFeePolicy;
@@ -34,6 +37,9 @@ final class MerchantProcessingSources
     public const FEE_PLAN = 'fee_plan';
     public const FEE_EXECUTE = 'fee_execute';
     public const BALANCE_REFRESH = 'balance_refresh';
+    public const LEDGER_CHECKPOINT = 'ledger_checkpoint';
+    public const LEDGER_INCOMING = 'ledger_incoming';
+    public const LEDGER_OUTGOING = 'ledger_outgoing';
 
     public static function sweepEnabled(): bool
     {
@@ -60,6 +66,7 @@ final class MerchantProcessingSources
         }
         foreach (['tron','ethereum'] as $network) {
             if (MerchantBalancePolicy::refreshEnabled()) $queues[] = self::queue(self::BALANCE_REFRESH,$network);
+            if (MerchantLedgerPolicy::enabled()) foreach ([self::LEDGER_CHECKPOINT,self::LEDGER_INCOMING,self::LEDGER_OUTGOING] as $kind) $queues[]=self::queue($kind,$network);
             if (MerchantFeePolicy::enabled()) {
                 $queues[] = self::queue(self::FEE_MAIN,$network);
                 $queues[] = self::queue(self::FEE_SWEEP,$network);
@@ -91,6 +98,9 @@ final class MerchantProcessingSources
             self::FEE_PLAN => 'merchant-fee-plan-'.$network,
             self::FEE_EXECUTE => 'merchant-fee-execute-'.$network,
             self::BALANCE_REFRESH => 'merchant-balance-'.$network,
+            self::LEDGER_CHECKPOINT => 'merchant-ledger-checkpoint-'.$network,
+            self::LEDGER_INCOMING => 'merchant-ledger-incoming-'.$network,
+            self::LEDGER_OUTGOING => 'merchant-ledger-outgoing-'.$network,
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
     }
@@ -167,6 +177,7 @@ final class MerchantProcessingSources
         if ($kind===self::FEE_PLAN && !MerchantFeePolicy::planningEnabled()) return [];
         if ($kind===self::FEE_EXECUTE && !MerchantFeeExecutor::enabled()) return [];
         if ($kind===self::BALANCE_REFRESH && !MerchantBalancePolicy::refreshEnabled()) return [];
+        if (in_array($kind,[self::LEDGER_CHECKPOINT,self::LEDGER_INCOMING,self::LEDGER_OUTGOING],true) && !MerchantLedgerPolicy::enabled()) return [];
         $cast = DB::connection()->getDriverName() === 'sqlite' ? 'TEXT' : 'CHAR';
         $query = match ($kind) {
             self::VERIFY => $this->incoming(),
@@ -186,6 +197,16 @@ final class MerchantProcessingSources
                 ->whereNotExists(fn (Builder $q)=>$q->selectRaw('1')->from('merchant_fee_entries as f')
                     ->where('f.source_type','sweep_batch')->whereColumn('f.source_id','s.id')),
             self::BALANCE_REFRESH => DB::table('merchant_balance_refreshes as s')->where('s.state','pending'),
+            self::LEDGER_CHECKPOINT => DB::table('merchant_ledger_checkpoints as s')->where('s.state','pending'),
+            self::LEDGER_INCOMING => DB::table('incoming_transfer_events as s')->whereIn('s.status',['verified','credited'])
+                ->whereExists(fn(Builder $q)=>$q->selectRaw('1')->from('merchant_ledger_openings as l')
+                    ->whereColumn('l.network','s.network')->whereColumn('l.block_number','<','s.block_number')
+                    ->whereRaw($network==='ethereum'?'LOWER(l.address) = LOWER(s.recipient)':'HEX(l.address) = HEX(s.recipient)')),
+            self::LEDGER_OUTGOING => DB::table('outgoing_transfer_attempts as s')->where('s.wallet_type','merchant_wallet')
+                ->whereIn('s.status',['confirmed','failed'])->whereNull('s.active_sender')->whereNotNull('s.tx_hash')
+                ->whereIn('s.source',['manual','merchant_api','merchant_fee','merchant_sweep','merchant_payout','merchant_funding'])
+                ->whereExists(fn(Builder $q)=>$q->selectRaw('1')->from('merchant_ledger_openings as l')->whereColumn('l.wallet_id','s.wallet_id'))
+                ->whereNotExists(fn(Builder $q)=>$q->selectRaw('1')->from('merchant_ledger_outgoing_proofs as p')->whereColumn('p.id','s.id')),
             self::FEE_EXECUTE => DB::table('merchant_fee_batches as s')->whereIn('s.state',['planned','paying']),
             self::FEE_PLAN => DB::table('merchant_fee_entries as s')->where('s.state','pending')->whereNull('s.fee_batch_id')
                 ->whereExists(fn (Builder $q)=>$q->selectRaw('1')->from('merchant_fee_accounts as a')
@@ -207,6 +228,9 @@ final class MerchantProcessingSources
     public function execute(string $kind, string $subjectId): string
     {
         if ($kind===self::BALANCE_REFRESH) return app(MerchantBalanceRefresh::class)->process($subjectId);
+        if ($kind===self::LEDGER_CHECKPOINT) return app(MerchantLedgerCheckpoints::class)->process($subjectId);
+        if ($kind===self::LEDGER_INCOMING) return app(MerchantLedgerMovements::class)->incoming((int)$subjectId);
+        if ($kind===self::LEDGER_OUTGOING) return app(MerchantLedgerMovements::class)->outgoing($subjectId);
         if ($kind===self::FEE_MAIN) return app(MerchantFeeLedger::class)->accrueMain((int)$subjectId);
         if ($kind===self::FEE_SWEEP) return app(MerchantFeeLedger::class)->accrueSweep($subjectId);
         if ($kind===self::FEE_PLAN) return app(MerchantFeePlanner::class)->plan((int)$subjectId);

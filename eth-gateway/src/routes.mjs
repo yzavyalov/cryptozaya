@@ -1,3 +1,4 @@
+import { merchantLedgerRoutes } from './controllers/merchant-ledger.controller.mjs';
 import { merchantSweepRoutes } from './controllers/merchant-sweep.controller.mjs';
 import { walletRoutes } from "./controllers/wallet.controller.mjs";
 import { balanceRoutes } from "./controllers/balance.controller.mjs";
@@ -10,4 +11,5 @@ export async function registerRoutes(app) {
     await transactionRoutes(app);
     await coldWalletRoutes(app);
     await merchantSweepRoutes(app);
+    await merchantLedgerRoutes(app);
 }

@@ -79,13 +79,13 @@ final class MerchantBalanceReport
                 foreach (MerchantBalancePolicy::assets($entry->network) as $asset=>$d) $rows[$entry->network.':'.$asset]['payout_identity_review']=true;
             }
         }
-        foreach (DB::table('merchant_payout_reservations')->where('merchant_id',$merchantId)->where('state','held')->get() as $hold) {
+        foreach (DB::table('merchant_payout_reservations')->where('merchant_id',$merchantId)->whereIn('state',['held','attached','review'])->get() as $hold) {
             $k=$hold->network.':'.$hold->asset; $native=$hold->network.':'.$hold->native_asset;
             if (!isset($rows[$k],$rows[$native])) continue;
             $this->add($rows[$k],'payout_reserved_units',$hold->amount_units);
             $this->add($rows[$native],'gas_reserved_units',$hold->network_fee_units);
             $wallet=$byId->get($hold->wallet_id);
-            if (!$wallet || (int)$wallet->status!==2 || $wallet->network!==$hold->network
+            if ($hold->state==='review' || !$wallet || (int)$wallet->status!==2 || $wallet->network!==$hold->network
                 || RecipientAddress::canonical($wallet->network,$wallet->number)!==$hold->sender) {
                 foreach (MerchantBalancePolicy::assets($hold->network) as $asset=>$d) $rows[$hold->network.':'.$asset]['payout_identity_review']=true;
             }

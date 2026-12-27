@@ -17,8 +17,8 @@ use RuntimeException;
 
 /**
  * Durable, internal payout holds. No API entry point or broadcast in 05A.
- * A later executor must atomically attach the hold to a journaled send, and
- * recheck the balance/fee cap before sending; this class never consumes one.
+ * MerchantLedgerPayoutSettlement supplies the future journal attachment and terminal settlement contract.
+ * This class never signs or broadcasts.
  */
 final class MerchantPayoutReservations
 {
@@ -32,7 +32,7 @@ final class MerchantPayoutReservations
             return;
         }
         $address=RecipientAddress::canonical($wallet->network,$wallet->number);
-        if (DB::table('merchant_payout_reservations')->where('state','held')->where(function ($q) use ($wallet,$address) {
+        if (DB::table('merchant_payout_reservations')->whereIn('state',['held','attached','review'])->where(function ($q) use ($wallet,$address) {
             $q->where('wallet_id',$wallet->id);
             if ($address!==null) $q->orWhere(fn($q)=>$q->where('network',$wallet->network)
                 ->whereRaw($wallet->network==='ethereum'?'LOWER(sender) = ?':'HEX(sender) = HEX(?)',[$address]));
@@ -66,7 +66,7 @@ final class MerchantPayoutReservations
         $principal=[]; $gas=[];
         $address=RecipientAddress::canonical($wallet->network,$wallet->number);
         $native=MerchantBalancePolicy::native($wallet->network);
-        foreach (DB::table('merchant_payout_reservations')->where('wallet_id',$wallet->id)->where('state','held')->lockForUpdate()->get() as $row) {
+        foreach (DB::table('merchant_payout_reservations')->where('wallet_id',$wallet->id)->whereIn('state',['held','attached','review'])->lockForUpdate()->get() as $row) {
             if ((int)$row->merchant_id!==(int)$wallet->merchant_id || $row->network!==$wallet->network || $row->sender!==$address
                 || $row->native_asset!==$native || !isset(MerchantBalancePolicy::assets($wallet->network)[$row->asset])
                 || (int)$wallet->status!==2) throw new RuntimeException('Payout reservation identity changed.');

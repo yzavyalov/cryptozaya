@@ -98,7 +98,21 @@ class OutgoingReconciliationService
         };
     }
 
-    private function ethereum(object $row,bool $cold): ?string
+    /** Exact finalized transfer plus actual network charge; no mutation. */
+    public function finalizedAccountingEvidence(object $row): ?array
+    {
+        if (!$row->tx_hash || $row->wallet_type!=='merchant_wallet'
+            || !in_array($row->source??null,['manual','merchant_api','merchant_sweep','merchant_fee','merchant_payout','merchant_funding'],true)) return null;
+        $proof=[];
+        $status=match($row->network) {
+            'ethereum'=>$this->ethereum($row,true,$proof),
+            'tron'=>$this->tron($row,$proof),
+            default=>null,
+        };
+        return $status!==null && $proof ? $proof+['status'=>$status]:null;
+    }
+
+    private function ethereum(object $row,bool $cold,?array &$accounting=null): ?string
     {
         $tx=app(EthereumService::class)->getTransactionInfo($row->tx_hash);
         if (!is_array($tx) || ($tx['found']??false)!==true || ($tx['chain_id']??null)!=='1' || strtolower($tx['hash']??'')!==strtolower($row->tx_hash) || strtolower($tx['from']??'')!==strtolower($row->sender) || !is_int($tx['confirmations']??null) || $tx['confirmations']<64 || !is_int($tx['block_number']??null) || $tx['block_number']<1) return null;
@@ -116,10 +130,17 @@ class OutgoingReconciliationService
             if (TransferEvidence::hex($tx['input']??'')!==$input) return null;
             if (($tx['status']??null)==='confirmed' && !TransferEvidence::tokenLog($tx['logs']??[],$contract,$from,$to,$units)) return null;
         }
-        return match($tx['status']??null) {'confirmed'=>'confirmed','failed'=>'failed',default=>null};
+        $status=match($tx['status']??null) {'confirmed'=>'confirmed','failed'=>'failed',default=>null};
+        if ($accounting!==null && $status!==null) {
+            $blockHash=TransferEvidence::hex((string)($tx['block_hash']??''));
+            $fee=$tx['fee_wei']??null;
+            if (!$blockHash || strlen($blockHash)!==64 || !is_string($fee) || !preg_match('/^[0-9]{1,78}$/D',$fee)) return null;
+            $accounting=['block_number'=>$tx['block_number'],'block_hash'=>$blockHash,'fee_units'=>OutgoingPreflight::integer($fee)];
+        }
+        return $status;
     }
 
-    private function tron(object $row): ?string
+    private function tron(object $row,?array &$accounting=null): ?string
     {
         $client=Http::acceptJson()->connectTimeout(5)->timeout(15)->withoutRedirecting();
         $key=config('services.tron.grid_key');
@@ -149,7 +170,23 @@ class OutgoingReconciliationService
             if (TransferEvidence::hex($v['data']??'')!==$input) return null;
             if (!$failed && (($info['receipt']['result']??null)!=='SUCCESS'||!TransferEvidence::tokenLog($info['log']??[],substr($contract,2),substr($from,2),substr($to,2),$units))) return null;
         }
-        if ($failed && is_string($ret) && $ret!=='SUCCESS') return 'failed';
-        return !$failed && $ret==='SUCCESS'?'confirmed':null;
+        $status=$failed && is_string($ret) && $ret!=='SUCCESS'?'failed':(!$failed && $ret==='SUCCESS'?'confirmed':null);
+        if ($accounting!==null && $status!==null) {
+            // Require explicit fee evidence (zero is valid if explicitly returned).
+            $fee=$info['fee']??null;
+            if (is_int($fee)) $fee=(string)$fee;
+            if (!is_string($fee) || !preg_match('/^[0-9]{1,78}$/D',$fee)) return null;
+            $blockResponse=$client->post('https://api.trongrid.io/walletsolidity/getblockbynum',['num'=>$info['blockNumber']]);
+            if (!$blockResponse->successful()) return null;
+            $block=$blockResponse->json(); $hash=$block['blockID']??null;
+            if (!is_string($hash) || !preg_match('/^[a-f0-9]{64}$/D',$hash)
+                || ($block['block_header']['raw_data']['number']??null)!==$info['blockNumber']
+                || substr($hash,0,16)!==str_pad(dechex($info['blockNumber']),16,'0',STR_PAD_LEFT)) return null;
+            $included=false;
+            foreach (($block['transactions']??[]) as $item) if (($item['txID']??null)===strtolower($row->tx_hash)) { $included=true; break; }
+            if (!$included) return null;
+            $accounting=['block_number'=>$info['blockNumber'],'block_hash'=>$hash,'fee_units'=>OutgoingPreflight::integer($fee)];
+        }
+        return $status;
     }
 }

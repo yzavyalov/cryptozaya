@@ -445,6 +445,14 @@ export async function getTransactionByHash(hash) {
                 : "failed";
         }
 
+        let actualFee = null;
+        if (receipt && typeof receipt.gasUsed === 'bigint' && typeof receipt.gasPrice === 'bigint') {
+            actualFee=receipt.gasUsed*receipt.gasPrice;
+            if (receipt.blobGasUsed!=null || receipt.blobGasPrice!=null) {
+                actualFee=typeof receipt.blobGasUsed==='bigint' && typeof receipt.blobGasPrice==='bigint'
+                    ? actualFee+receipt.blobGasUsed*receipt.blobGasPrice : null;
+            }
+        }
         const result = {
             found: true,
             hash: tx.hash,
@@ -459,6 +467,7 @@ export async function getTransactionByHash(hash) {
             block_number: receipt?.blockNumber ?? null,
             block_hash: receipt?.blockHash ?? null,
             finalized,
+            fee_wei: actualFee===null?null:actualFee.toString(),
             confirmations,
             status
         };
