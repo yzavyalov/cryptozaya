@@ -4,6 +4,7 @@ namespace App\Services\Operations\Balances;
 
 use App\Services\Operations\Fees\MerchantFeeLiabilities;
 use App\Services\Operations\OutgoingPreflight;
+use App\Services\Operations\Payouts\MerchantPayoutInsufficientFunds;
 use App\Services\Operations\RecipientAddress;
 use App\Services\Operations\Sweep\ExactUnits;
 use App\Services\Operations\Sweep\MerchantSweepQuoteProvider;
@@ -100,16 +101,19 @@ final class MerchantPayoutReservations
      * Two short SQL transactions around a read-only RPC. The second serializes
      * competing requests and rechecks the sender journal fence and all holds.
      */
-    public function reserve(int $merchantId,int $walletId,string $requestId,string $asset,string $amount,string $recipient): object
+    public function reserve(int $merchantId,int $walletId,string $requestId,string $asset,string $amount,string $recipient,?callable $onReserved=null): object
     {
         if (!MerchantBalancePolicy::reservationEnabled() || DB::transactionLevel()!==0) throw new RuntimeException('Payout reservations disabled or invalid context.');
         if ($requestId==='' || strlen($requestId)>255) throw new RuntimeException('Invalid payout request identity.');
         $key=hash('sha256',$requestId);
-        $first=DB::transaction(function () use ($merchantId,$walletId,$key,$asset,$amount,$recipient) {
+        $first=DB::transaction(function () use ($merchantId,$walletId,$key,$asset,$amount,$recipient,$onReserved) {
             $wallet=$this->payoutWallet($merchantId,$walletId);
             $intent=$this->intent($wallet,$asset,$amount,$recipient);
             $fingerprint=hash('sha256',json_encode($intent,JSON_THROW_ON_ERROR));
-            if ($existing=$this->existing($merchantId,$key,$fingerprint)) return ['existing'=>$existing];
+            if ($existing=$this->existing($merchantId,$key,$fingerprint)) {
+                if ($onReserved!==null) $onReserved($existing,$wallet);
+                return ['existing'=>$existing];
+            }
             return ['intent'=>$intent,'fingerprint'=>$fingerprint,'fence'=>$this->fence($wallet)];
         },3);
         if (isset($first['existing'])) return $first['existing'];
@@ -122,12 +126,19 @@ final class MerchantPayoutReservations
         $assetBalance=OutgoingPreflight::integer($quote['asset_units']??null);
         $nativeBalance=OutgoingPreflight::integer($quote['native_units']??null);
         if ($asset===$intent['native_asset'] && $assetBalance!==$nativeBalance) throw new RuntimeException('Native balance evidence inconsistent.');
-        OutgoingPreflight::checkFunds($intent['amount_units'],$assetBalance,$nativeBalance,$fee,$asset===$intent['native_asset']);
-        return DB::transaction(function () use ($merchantId,$walletId,$key,$first,$intent,$started,$fee,$assetBalance,$nativeBalance) {
+        try { OutgoingPreflight::checkFunds($intent['amount_units'],$assetBalance,$nativeBalance,$fee,$asset===$intent['native_asset']); }
+        catch (RuntimeException $e) {
+            if ($e->getMessage()==='Insufficient funds for amount or network fee.') throw new MerchantPayoutInsufficientFunds($e->getMessage());
+            throw $e;
+        }
+        return DB::transaction(function () use ($merchantId,$walletId,$key,$first,$intent,$started,$fee,$assetBalance,$nativeBalance,$onReserved) {
             if (!MerchantBalancePolicy::reservationEnabled()) throw new RuntimeException('Reservations disabled.');
             $wallet=$this->payoutWallet($merchantId,$walletId);
             if ($wallet->network!==$intent['network'] || $wallet->address!==$intent['sender']) throw new RuntimeException('Payout wallet changed.');
-            if ($existing=$this->existing($merchantId,$key,$first['fingerprint'])) return $existing;
+            if ($existing=$this->existing($merchantId,$key,$first['fingerprint'])) {
+                if ($onReserved!==null) $onReserved($existing,$wallet);
+                return $existing;
+            }
             if ($started->lt(now()->subSeconds(30)) || $this->fence($wallet)!==$first['fence']) throw new RuntimeException('Payout quote expired or sender changed.');
             $totals=self::totals($wallet);
             $asset=$intent['asset']; $native=$intent['native_asset'];
@@ -135,13 +146,15 @@ final class MerchantPayoutReservations
             $nativeRequired=ExactUnits::add(ExactUnits::add($totals['principal'][$native]??'0',$totals['gas'][$native]??'0'),$fee);
             if ($asset===$native) $nativeRequired=ExactUnits::add($nativeRequired,$intent['amount_units']);
             if (!OutgoingPreflight::sufficient($assetBalance,$assetRequired) || !OutgoingPreflight::sufficient($nativeBalance,$nativeRequired))
-                throw new RuntimeException('Insufficient unreserved payout balance.');
+                throw new MerchantPayoutInsufficientFunds('Insufficient unreserved payout balance.');
             $id=(string)Str::uuid();
             DB::table('merchant_payout_reservations')->insert($intent+[
                 'id'=>$id,'network_fee_units'=>$fee,'request_key'=>$key,'request_hash'=>$first['fingerprint'],'state'=>'held',
                 'quote_started_at'=>$started,'created_at'=>now(),'updated_at'=>now(),
             ]);
-            return DB::table('merchant_payout_reservations')->where('id',$id)->first();
+            $hold=DB::table('merchant_payout_reservations')->where('id',$id)->first();
+            if ($onReserved!==null) $onReserved($hold,$wallet);
+            return $hold;
         },3);
     }
 

@@ -10,6 +10,8 @@ use App\Services\Operations\MerchantDepositService;
 use App\Services\Operations\MerchantDepositProgress;
 use App\Services\Operations\CurrencyService;
 use App\Services\Operations\MerchantWithdrawalService;
+use App\Services\Operations\Payouts\MerchantPayoutRequests;
+use Illuminate\Support\Facades\Schema;
 use App\Services\Tron\ExchangeTronCoinGekoService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -34,8 +36,13 @@ class OperationController extends Controller
 
     public function withdrawalStatus(Request $request,string $id)
     {
+        $merchantId=$request->attributes->get('merchant')->id;
+        if (Schema::hasTable('merchant_payout_requests')) {
+            $queued=DB::table('merchant_payout_requests')->where('merchant_id',$merchantId)->where('id',$id)->first();
+            if ($queued) return response()->json(MerchantPayoutRequests::response($queued));
+        }
         $row=DB::table('outgoing_transfer_attempts')
-            ->where('merchant_id',$request->attributes->get('merchant')->id)
+            ->where('merchant_id',$merchantId)
             ->where('source','merchant_api')->where('id',$id)->first();
         if (!$row) return response()->json(['code'=>'NOT_FOUND'],404);
         return response()->json(['operation_id'=>$row->id,'status'=>$row->status,'txHash'=>$row->tx_hash]);

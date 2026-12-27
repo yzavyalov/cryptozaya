@@ -5,6 +5,8 @@ namespace App\Services\Operations\Processing;
 use App\Services\Operations\IncomingVerificationService;
 use App\Services\Operations\Funding\MerchantFundingPolicy;
 use App\Services\Operations\Funding\MerchantFundingExecutor;
+use App\Services\Operations\Payouts\MerchantPayoutPolicy;
+use App\Services\Operations\Payouts\MerchantPayoutExecutor;
 use App\Services\Operations\Ledger\MerchantLedgerPolicy;
 use App\Services\Operations\Ledger\MerchantLedgerCheckpoints;
 use App\Services\Operations\Ledger\MerchantLedgerMovements;
@@ -39,6 +41,7 @@ final class MerchantProcessingSources
     public const FEE_PLAN = 'fee_plan';
     public const FEE_EXECUTE = 'fee_execute';
     public const FUNDING = 'payout_funding';
+    public const PAYOUT = 'execute_payout';
     public const BALANCE_REFRESH = 'balance_refresh';
     public const LEDGER_CHECKPOINT = 'ledger_checkpoint';
     public const LEDGER_INCOMING = 'ledger_incoming';
@@ -68,6 +71,7 @@ final class MerchantProcessingSources
             }
         }
         foreach (['tron','ethereum'] as $network) {
+            if (MerchantPayoutPolicy::recoveryEnabled()) $queues[]=self::queue(self::PAYOUT,$network);
             if (MerchantFundingPolicy::enabled()) $queues[] = self::queue(self::FUNDING,$network);
             if (MerchantBalancePolicy::refreshEnabled()) $queues[] = self::queue(self::BALANCE_REFRESH,$network);
             if (MerchantLedgerPolicy::enabled()) foreach ([self::LEDGER_CHECKPOINT,self::LEDGER_INCOMING,self::LEDGER_OUTGOING] as $kind) $queues[]=self::queue($kind,$network);
@@ -102,6 +106,7 @@ final class MerchantProcessingSources
             self::FEE_PLAN => 'merchant-fee-plan-'.$network,
             self::FEE_EXECUTE => 'merchant-fee-execute-'.$network,
             self::FUNDING => 'merchant-funding-'.$network,
+            self::PAYOUT => 'merchant-payout-'.$network,
             self::BALANCE_REFRESH => 'merchant-balance-'.$network,
             self::LEDGER_CHECKPOINT => 'merchant-ledger-checkpoint-'.$network,
             self::LEDGER_INCOMING => 'merchant-ledger-incoming-'.$network,
@@ -181,6 +186,7 @@ final class MerchantProcessingSources
         if (in_array($kind,[self::FEE_MAIN,self::FEE_SWEEP],true) && !MerchantFeePolicy::enabled()) return [];
         if ($kind===self::FEE_PLAN && !MerchantFeePolicy::planningEnabled()) return [];
         if ($kind===self::FEE_EXECUTE && !MerchantFeeExecutor::enabled()) return [];
+        if ($kind===self::PAYOUT && !MerchantPayoutPolicy::recoveryEnabled()) return [];
         if ($kind===self::FUNDING && !MerchantFundingPolicy::enabled()) return [];
         if ($kind===self::BALANCE_REFRESH && !MerchantBalancePolicy::refreshEnabled()) return [];
         if (in_array($kind,[self::LEDGER_CHECKPOINT,self::LEDGER_INCOMING,self::LEDGER_OUTGOING],true) && !MerchantLedgerPolicy::enabled()) return [];
@@ -202,6 +208,8 @@ final class MerchantProcessingSources
                     ->whereColumn('r.sweep_batch_id','s.id')->where('r.incoming_transfer_credit_id','>=',MerchantFeePolicy::creditFloor()))
                 ->whereNotExists(fn (Builder $q)=>$q->selectRaw('1')->from('merchant_fee_entries as f')
                     ->where('f.source_type','sweep_batch')->whereColumn('f.source_id','s.id')),
+            self::PAYOUT => DB::table('merchant_payout_requests as s')
+                ->whereIn('s.state',MerchantPayoutPolicy::executionEnabled()?['queued','paying']:['paying']),
             self::FUNDING => DB::table('merchant_funding_requests as s')->whereIn('s.state',['checking','planned','paying']),
             self::BALANCE_REFRESH => DB::table('merchant_balance_refreshes as s')->where('s.state','pending'),
             self::LEDGER_CHECKPOINT => DB::table('merchant_ledger_checkpoints as s')->where('s.state','pending'),
@@ -234,6 +242,7 @@ final class MerchantProcessingSources
     /** Executes only the registered task type, with its independent opt-in. */
     public function execute(string $kind, string $subjectId): string
     {
+        if ($kind===self::PAYOUT) return app(MerchantPayoutExecutor::class)->process($subjectId);
         if ($kind===self::FUNDING) return app(MerchantFundingExecutor::class)->process($subjectId);
         if ($kind===self::BALANCE_REFRESH) return app(MerchantBalanceRefresh::class)->process($subjectId);
         if ($kind===self::LEDGER_CHECKPOINT) return app(MerchantLedgerCheckpoints::class)->process($subjectId);

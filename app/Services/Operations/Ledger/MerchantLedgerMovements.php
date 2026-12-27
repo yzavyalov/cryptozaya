@@ -145,6 +145,25 @@ final class MerchantLedgerMovements
         $check=clone $row; $check->amount=WalletBalanceSnapshot::decimal($units,MerchantBalancePolicy::assets($row->network)[$row->asset]);
         $proof=$this->evidence->finalizedAccountingEvidence($check);
         if (!$proof) return 'retry';
+        return $this->commitProof($id,$row,$opening,$proof,$units,$fp);
+    }
+
+    /** Executor supplies exact, read-only provider evidence and has already locked
+     * the request, wallet, hold and journal in the surrounding transaction.
+     * A non-done result MUST roll back the entire payout finalization. */
+    public function finalizePayout(string $id,array $proof): string
+    {
+        if (!MerchantLedgerPolicy::enabled() || DB::transactionLevel()===0) return 'retry';
+        $row=DB::table('outgoing_transfer_attempts')->where('id',$id)->where('source','merchant_payout')->lockForUpdate()->first();
+        if (!$row || !$row->tx_hash || !in_array($row->status,['confirmed','failed'],true) || $row->active_sender!==null) return 'review';
+        $opening=DB::table('merchant_ledger_openings')->where('wallet_id',$row->wallet_id)->first();
+        $units=$this->amount($row);
+        if (!$opening || $units===null) return 'review';
+        return $this->commitProof($id,$row,$opening,$proof,$units,$this->fingerprint($row,$units));
+    }
+
+    private function commitProof(string $id,object $row,object $opening,array $proof,string $units,string $fp): string
+    {
         $hash=TransferEvidence::hex($row->tx_hash);
         if (!$hash || !is_int($proof['block_number']??null) || !is_string($proof['block_hash']??null)
             || !$this->validBlock($hash,$proof['block_number'],$proof['block_hash']) || ($proof['status']??null)!==$row->status) return 'review';

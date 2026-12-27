@@ -1,7 +1,7 @@
 <?php
 
 return [
-    // Explicit opt-in; installation alone changes no payment behavior.
+    // Explicit opt-in; new merchant API payouts fail closed until enabled.
     'enabled' => env('MERCHANT_PROCESSING_ENABLED', false),
     'credit_deposits' => env('MERCHANT_DEPOSIT_CREDIT_ENABLED', false),
     // Separate opt-ins; floor must be explicitly reviewed.
@@ -22,9 +22,13 @@ return [
     ],
     'fee_batch_min_entries' => (int) env('MERCHANT_FEE_BATCH_MIN_ENTRIES', 10),
     'fee_batch_max_wait_minutes' => (int) env('MERCHANT_FEE_BATCH_MAX_WAIT_MINUTES', 15),
-    // 05A: observational snapshots and internal holds; no payout executor.
+    // Observational snapshots and internal holds.
     'balance_refresh' => env('MERCHANT_BALANCE_REFRESH_ENABLED', false),
     'payout_reservations' => env('MERCHANT_PAYOUT_RESERVATIONS_ENABLED', false),
+    // 06B: queued API payout intake, execution and broadcast.
+    'payout_intake' => env('MERCHANT_PAYOUT_INTAKE_ENABLED', false),
+    'payout_execution' => env('MERCHANT_PAYOUT_EXECUTION_ENABLED', false),
+    'payout_broadcast' => env('MERCHANT_PAYOUT_BROADCAST_ENABLED', false),
     'funding_planning' => env('MERCHANT_FUNDING_PLANNING_ENABLED', false),
     'funding_execution' => env('MERCHANT_FUNDING_EXECUTION_ENABLED', false),
     'funding_broadcast' => env('MERCHANT_FUNDING_BROADCAST_ENABLED', false),

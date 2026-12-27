@@ -6,6 +6,8 @@ use App\Jobs\Merchant\RunMerchantProcessingTask;
 use App\Services\Operations\Funding\MerchantFundingPolicy;
 use App\Services\Operations\Funding\MerchantFundingRequests;
 use App\Services\Operations\Funding\MerchantFundingExecutor;
+use App\Services\Operations\Payouts\MerchantPayoutPolicy;
+use App\Services\Operations\Payouts\MerchantPayoutExecutor;
 use App\Services\Operations\Balances\MerchantBalancePolicy;
 use App\Services\Operations\Ledger\MerchantLedgerPolicy;
 use App\Services\Operations\Fees\MerchantFeePolicy;
@@ -34,6 +36,7 @@ final class MerchantProcessingTasks
         if (MerchantFundingPolicy::enabled()) app(MerchantFundingRequests::class)->registerDue($limit);
         foreach (['tron', 'ethereum'] as $network) {
             $groups[] = [MerchantProcessingSources::VERIFY, $network];
+            if (MerchantPayoutPolicy::recoveryEnabled()) $groups[]=[MerchantProcessingSources::PAYOUT,$network];
             if (MerchantFundingPolicy::enabled()) $groups[] = [MerchantProcessingSources::FUNDING,$network];
             if (MerchantBalancePolicy::refreshEnabled()) $groups[] = [MerchantProcessingSources::BALANCE_REFRESH,$network];
             if (MerchantLedgerPolicy::enabled()) foreach ([MerchantProcessingSources::LEDGER_CHECKPOINT,MerchantProcessingSources::LEDGER_INCOMING,MerchantProcessingSources::LEDGER_OUTGOING] as $kind) $groups[]=[$kind,$network];
@@ -189,6 +192,12 @@ final class MerchantProcessingTasks
             if ($phase===MerchantFeeExecutor::SIGNED) $delay=5;
             elseif (in_array($phase,[MerchantFeeExecutor::UNKNOWN,MerchantFeeExecutor::SUBMITTED],true)) $delay=30;
             elseif ($phase===MerchantFeeExecutor::SIGNING) $delay=15;
+        }
+        if ($row->kind===MerchantProcessingSources::PAYOUT) {
+            $phase=DB::table('outgoing_transfer_attempts')->where('id',$row->subject_id)->where('source',MerchantPayoutExecutor::SOURCE)->value('status');
+            if ($phase===MerchantPayoutExecutor::SIGNED) $delay=5;
+            elseif (in_array($phase,[MerchantPayoutExecutor::UNKNOWN,MerchantPayoutExecutor::SUBMITTED],true)) $delay=30;
+            elseif ($phase===MerchantPayoutExecutor::SIGNING) $delay=15;
         }
         if ($row->kind===MerchantProcessingSources::FUNDING) {
             $phase=DB::table('merchant_funding_transfers as t')->join('outgoing_transfer_attempts as o','o.id','=','t.id')

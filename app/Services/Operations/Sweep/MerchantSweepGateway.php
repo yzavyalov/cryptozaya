@@ -60,4 +60,9 @@ class MerchantSweepGateway
         if (config('merchant_processing.funding_broadcast') !== true) throw new RuntimeException('Funding broadcast disabled.');
         return $this->request($intent['network'],'broadcast',compact('intent','unsigned','signature','expectedHash'));
     }
+    public function broadcastPayout(array $intent, string $unsigned, #[\SensitiveParameter] string $signature, string $expectedHash): array
+    {
+        if (!\App\Services\Operations\Payouts\MerchantPayoutPolicy::broadcastEnabled()) throw new RuntimeException('Payout broadcast disabled.');
+        return $this->request($intent['network'],'broadcast',compact('intent','unsigned','signature','expectedHash'));
+    }
 }
