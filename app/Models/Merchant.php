@@ -16,6 +16,8 @@ class Merchant extends Model
         'cburl'
     ];
 
+    protected $hidden = ['token'];
+
     protected $casts = [
         'status' => 'integer',
     ];

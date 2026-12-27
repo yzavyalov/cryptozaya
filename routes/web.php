@@ -40,6 +40,13 @@ Route::middleware(['cabinet'])->group(function (){
     Route::get('/add-new-merchant',[MerchantController::class,'createMerchantForm'])->name('new-merchant');
     Route::post('/create-merchant',[MerchantController::class,'createMerchant'])->name('create-merchant');
     Route::get('/my-merchants',[MerchantController::class,'myMerchants'])->name('my-merchants');
+    Route::get('/my-merchants/{merchant}/integration', [\App\Http\Controllers\MerchantCabinetController::class,'index'])
+        ->whereNumber('merchant')->name('merchant.integration');
+    Route::post('/my-merchants/{merchant}/integration', [\App\Http\Controllers\MerchantCabinetController::class,'save'])
+        ->whereNumber('merchant')->middleware('throttle:6,1')->name('merchant.integration.save');
+    Route::post('/my-merchants/{merchant}/token/{action}', [\App\Http\Controllers\MerchantCabinetController::class,'token'])
+        ->whereNumber('merchant')->whereIn('action',['issue','reveal','download'])->middleware('throttle:6,1')->name('merchant.token');
+
     Route::get('/all-merchants',[MerchantController::class,'allMerchants'])->middleware(\App\Http\Middleware\CabinetAdmin::class)->name('all-merchants');
     Route::get('/all-merchant-transactions',[MerchantController::class,'transcationHistory'])->name('all-merchant-transactions');
     Route::get('/all-merchant-deposits',[MerchantController::class,'allDeposits'])->name('all-deposits');

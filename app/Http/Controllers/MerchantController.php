@@ -48,7 +48,10 @@ class MerchantController extends Controller
 
     public function myMerchants()
     {
-        return view('cabinet.my-merchants');
+        $merchants=Auth::user()->merchants()->orderBy('merchants.id')->paginate(25,[
+            'merchants.id','merchants.name','merchants.status','merchants.created_at',
+        ]);
+        return view('cabinet.my-merchants',compact('merchants'));
     }
 
     public function allMerchants()

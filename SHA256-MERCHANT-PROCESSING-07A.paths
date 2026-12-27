@@ -1,0 +1,14 @@
+app/Http/Controllers/MerchantCabinetController.php
+app/Http/Controllers/MerchantController.php
+app/Services/Merchants/MerchantIntegrationSettings.php
+app/Models/Merchant.php
+app/Livewire/MyMerchants.php
+routes/web.php
+resources/views/cabinet/my-merchants.blade.php
+resources/views/livewire/my-merchants.blade.php
+resources/views/cabinet/merchants/list.blade.php
+resources/views/cabinet/merchants/integration.blade.php
+resources/views/cabinet/merchants/token.blade.php
+database/migrations/2026_12_27_180000_create_merchant_integration_settings.php
+tests/Feature/MerchantCabinetIntegrationTest.php
+README-MERCHANT-PROCESSING-07A.md
