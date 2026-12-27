@@ -8,6 +8,7 @@ use App\Http\Requests\Api\ExchangeRequest;
 use App\Http\Requests\Api\WithdrawRequest;
 use App\Services\Operations\MerchantDepositService;
 use App\Services\Operations\MerchantDepositProgress;
+use App\Services\Merchants\Payments\MerchantPaymentLinks;
 use App\Services\Operations\CurrencyService;
 use App\Services\Operations\MerchantWithdrawalService;
 use App\Services\Operations\Payouts\MerchantPayoutRequests;
@@ -69,11 +70,13 @@ class OperationController extends Controller
                     || ((int)$row->status===2)!==in_array($progress['payment_status'],['paid','overpaid'],true)) {
                     $progress['payment_status']='review_required';
                 }
+                try { $payment=MerchantPaymentLinks::response($row,$deposit,$currency->name,$progress); }
+                catch (\Throwable) { $payment=['payment'=>null,'payment_error'=>'PAYMENT_INSTRUCTIONS_UNAVAILABLE']; }
                 return response()->json([
                     'operation_id'=>$row->id,'status'=>(int)$row->status,'address'=>$row->wallet_to,
                     'transaction_id'=>$row->merchant_system_transaction_id,'user_id'=>(string)$row->merchant_system_user_id,
                     'network'=>$row->network,'currency'=>$currency->name,'amount'=>(string)$row->sum,
-                ]+$progress);
+                ]+$progress+$payment)->header('Cache-Control','private, no-store');
             },3);
         } catch (\Throwable) {return response()->json(['code'=>'DEPOSIT_STATUS_UNAVAILABLE'],503);}
     }

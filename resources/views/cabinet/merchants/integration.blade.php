@@ -90,13 +90,13 @@
                                 @endforeach
                             </div>
                             <h6>Wallet preferences</h6>
-                            <p class="small text-secondary">Saved for the upcoming payment-link adapters. Selecting a wallet does not enable its link yet.</p>
+                            <p class="small text-secondary">Applied to new H2H orders when payment links are enabled by the operator. Existing orders keep their saved preferences. Redirect is not active yet.</p>
                             <div class="row g-2 mb-4">
                                 @foreach($wallets as $id=>$name)
                                     <div class="col-12 col-sm-6">
                                         <label class="form-check border rounded-3 px-3 py-2 d-flex align-items-center gap-2">
                                             <input class="form-check-input m-0" type="checkbox" name="payment_wallets[]" value="{{ $id }}" @checked(in_array($id,is_array($selected)?$selected:[],true))>
-                                            <span>{{ $name }}</span>
+                                            <span>{{ $name }} <small class="d-block text-secondary">{{ match($id) {'metamask'=>'Ethereum payments','trust'=>'TRON / Ethereum payments','tronlink'=>'TRON: open wallet, manual payment',default=>'Adapter pending'} }}</small></span>
                                         </label>
                                     </div>
                                 @endforeach
