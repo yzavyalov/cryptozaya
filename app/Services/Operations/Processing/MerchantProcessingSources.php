@@ -7,12 +7,13 @@ use App\Services\Operations\MerchantCallbackOutbox;
 use App\Services\Operations\MerchantDepositProcessor;
 use App\Services\Operations\OutgoingReconciliationService;
 use App\Services\Operations\Sweep\MerchantSweepPlanner;
+use App\Services\Operations\Sweep\MerchantSweepExecutor;
 use App\Services\Operations\Sweep\MerchantSweepQuoter;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
-/** Verify, credit, reconcile and deliver; never sign or broadcast. */
+/** Durable source routing, including explicitly gated sweep execution. */
 final class MerchantProcessingSources
 {
     public const VERIFY = 'verify_incoming';
@@ -21,6 +22,7 @@ final class MerchantProcessingSources
     public const CALLBACK = 'deliver_callback';
     public const SWEEP_PLAN = 'plan_sweep';
     public const SWEEP_QUOTE = 'quote_sweep';
+    public const SWEEP_EXECUTE = 'execute_sweep';
 
     public static function sweepEnabled(): bool
     {
@@ -42,6 +44,7 @@ final class MerchantProcessingSources
             foreach (['tron', 'ethereum'] as $network) {
                 $queues[] = self::queue(self::SWEEP_PLAN, $network);
                 $queues[] = self::queue(self::SWEEP_QUOTE, $network);
+                if (MerchantSweepExecutor::enabled()) $queues[] = self::queue(self::SWEEP_EXECUTE, $network);
             }
         }
         return $queues;
@@ -62,6 +65,7 @@ final class MerchantProcessingSources
             self::RECONCILE => 'merchant-reconcile-'.$network,
             self::SWEEP_PLAN => 'merchant-sweep-plan-'.$network,
             self::SWEEP_QUOTE => 'merchant-sweep-quote-'.$network,
+            self::SWEEP_EXECUTE => 'merchant-sweep-execute-'.$network,
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
     }
@@ -132,6 +136,7 @@ final class MerchantProcessingSources
     public function undiscovered(string $kind, ?string $network, int $limit): iterable
     {
         if (in_array($kind, [self::SWEEP_PLAN, self::SWEEP_QUOTE], true) && !self::sweepEnabled()) return [];
+        if ($kind===self::SWEEP_EXECUTE && !MerchantSweepExecutor::enabled()) return [];
         $query = match ($kind) {
             self::VERIFY => $this->incoming(),
             self::CREDIT => $this->incoming(true),
@@ -139,6 +144,8 @@ final class MerchantProcessingSources
             self::CALLBACK => $this->callbacks(),
             self::SWEEP_PLAN => $this->sweepCredits(),
             self::SWEEP_QUOTE => $this->sweepQuotes(),
+            self::SWEEP_EXECUTE => DB::table('merchant_sweep_batches as s')
+                ->whereIn('s.state',['ready_for_funding','ready_for_sweep','funding','funded','sweeping']),
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
         if ($kind !== self::CALLBACK) {
@@ -153,9 +160,12 @@ final class MerchantProcessingSources
         return $query->orderBy('s.created_at')->orderBy('s.id')->limit($limit)->get(['s.id']);
     }
 
-    /** Never broadcasts funds or changes available/commission balances. */
+    /** Executes only the registered task type, with its independent opt-in. */
     public function execute(string $kind, string $subjectId): string
     {
+        if ($kind === self::SWEEP_EXECUTE) {
+            return MerchantSweepExecutor::enabled() ? app(MerchantSweepExecutor::class)->process($subjectId) : 'retry';
+        }
         if (in_array($kind, [self::SWEEP_PLAN, self::SWEEP_QUOTE], true)) {
             if (!self::sweepEnabled()) return 'retry';
             return $kind === self::SWEEP_PLAN

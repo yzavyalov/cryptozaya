@@ -178,6 +178,14 @@ class OutgoingTransferService
             |--------------------------------------------------------------------------
             */
 
+            // Once verified receipts are reserved for collection, a manual transfer
+            // from the same deposit wallet would invalidate that reservation.
+            if ($wallet instanceof MerchantWallet && (int)$wallet->status===1
+                && \Illuminate\Support\Facades\Schema::hasTable('merchant_sweep_batches')
+                && DB::table('merchant_sweep_batches')->where('active_wallet_id',$wallet->id)->lockForUpdate()->first(['id'])) {
+                throw new RuntimeException('Deposit wallet reserved for merchant collection.');
+            }
+
             if ($wallet->network !== $network) {
                 throw new RuntimeException(
                     'Network mismatch.'

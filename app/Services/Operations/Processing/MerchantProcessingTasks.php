@@ -3,6 +3,7 @@
 namespace App\Services\Operations\Processing;
 
 use App\Jobs\Merchant\RunMerchantProcessingTask;
+use App\Services\Operations\Sweep\MerchantSweepExecutor;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -32,6 +33,7 @@ final class MerchantProcessingTasks
             if (MerchantProcessingSources::sweepEnabled()) {
                 $groups[] = [MerchantProcessingSources::SWEEP_PLAN, $network];
                 $groups[] = [MerchantProcessingSources::SWEEP_QUOTE, $network];
+                if (MerchantSweepExecutor::enabled()) $groups[] = [MerchantProcessingSources::SWEEP_EXECUTE, $network];
             }
         }
         if (config('merchant_callbacks.enabled')) {
@@ -153,6 +155,17 @@ final class MerchantProcessingTasks
         }
 
         $delay = min(900, 15 * (2 ** min(6, (int) $row->attempts)));
+        // A signed TRON payload expires quickly. Use a short delay for progress,
+        // but back off reconciliation against a potentially unavailable provider.
+        if ($row->kind === MerchantProcessingSources::SWEEP_EXECUTE) {
+            $state = DB::table('merchant_sweep_batches')->where('id',$row->subject_id)->value('state');
+            $purpose = $state==='funding'?'funding':'sweep';
+            $phase = DB::table('merchant_sweep_transfers as t')->join('outgoing_transfer_attempts as o','o.id','=','t.id')
+                ->where('t.sweep_batch_id',$row->subject_id)->where('t.purpose',$purpose)->value('o.status');
+            if ($phase===MerchantSweepExecutor::SIGNED) $delay=5;
+            elseif (in_array($phase,[MerchantSweepExecutor::UNKNOWN,MerchantSweepExecutor::SUBMITTED],true)) $delay=30;
+            else $delay=15;
+        }
         DB::table('merchant_processing_tasks')->where('id', $id)->where('state', 'running')
             ->where('lease_token', $token)->update([
                 'state' => $result, 'last_result' => $reason,

@@ -87,6 +87,17 @@ class OutgoingReconciliationService
         });
     }
 
+    /** Read only: exact finalized evidence for the separately journaled sweep executor. */
+    public function finalizedEvidence(object $row): ?string
+    {
+        if (!$row->tx_hash || ($row->source ?? null) !== 'merchant_sweep') return null;
+        return match ($row->network) {
+            'ethereum' => $this->ethereum($row, true),
+            'tron' => $this->tron($row),
+            default => null,
+        };
+    }
+
     private function ethereum(object $row,bool $cold): ?string
     {
         $tx=app(EthereumService::class)->getTransactionInfo($row->tx_hash);

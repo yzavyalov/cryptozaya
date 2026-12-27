@@ -55,14 +55,14 @@ final class MerchantSweepQuoter
         };
     }
 
-    public function quote(string $id): string
+    public function quote(string $id, bool $refresh = false): string
     {
         if (!config('merchant_processing.sweep_planning') || MerchantSweepPlanner::floor() === null) return 'retry';
         $batch = DB::table('merchant_sweep_batches')->where('id', $id)->first();
         if (!$batch) return 'review';
-        if (in_array($batch->state, ['ready_for_funding','ready_for_sweep'], true)) return 'done';
+        if (!$refresh && in_array($batch->state, ['ready_for_funding','ready_for_sweep'], true)) return 'done';
         if ($batch->state === 'review') return 'review';
-        if (!in_array($batch->state, ['planned','quote_retry','waiting_main_funds'], true)) return 'review';
+        if (!in_array($batch->state, $refresh ? ['planned','quote_retry','waiting_main_funds','ready_for_funding','ready_for_sweep','funded'] : ['planned','quote_retry','waiting_main_funds'], true)) return 'review';
         if (!$this->ownership($batch)) return $this->store($batch, ['state'=>'review','last_result'=>'wallet_identity_changed']);
 
         $native = $batch->network === 'ethereum' ? 'ETH' : 'TRX';
