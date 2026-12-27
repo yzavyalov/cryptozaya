@@ -96,7 +96,8 @@ final class MerchantLedgerMovements
     private function amount(object $row): ?string
     {
         if (!isset(MerchantBalancePolicy::assets($row->network)[$row->asset])) return null;
-        $table=match($row->source) {'merchant_sweep'=>'merchant_sweep_transfers','merchant_fee'=>'merchant_fee_transfers',default=>null};
+        $table=match($row->source) {'merchant_sweep'=>'merchant_sweep_transfers','merchant_fee'=>'merchant_fee_transfers','merchant_funding'=>'merchant_funding_transfers',default=>null};
+        if ($table!==null && !\Illuminate\Support\Facades\Schema::hasTable($table)) return null;
         if ($table!==null) $units=DB::table($table)->where('id',$row->id)->value('amount_units');
         elseif ($row->source==='merchant_payout') $units=DB::table('merchant_payout_reservations')->where('outgoing_transfer_id',$row->id)->value('amount_units');
         else $units=is_string($row->amount)||is_int($row->amount)?TransferEvidence::units((string)$row->amount,MerchantBalancePolicy::assets($row->network)[$row->asset]):null;

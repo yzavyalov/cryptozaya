@@ -3,6 +3,9 @@
 namespace App\Services\Operations\Processing;
 
 use App\Jobs\Merchant\RunMerchantProcessingTask;
+use App\Services\Operations\Funding\MerchantFundingPolicy;
+use App\Services\Operations\Funding\MerchantFundingRequests;
+use App\Services\Operations\Funding\MerchantFundingExecutor;
 use App\Services\Operations\Balances\MerchantBalancePolicy;
 use App\Services\Operations\Ledger\MerchantLedgerPolicy;
 use App\Services\Operations\Fees\MerchantFeePolicy;
@@ -28,8 +31,10 @@ final class MerchantProcessingTasks
         }
         $count = 0;
         $groups = [];
+        if (MerchantFundingPolicy::enabled()) app(MerchantFundingRequests::class)->registerDue($limit);
         foreach (['tron', 'ethereum'] as $network) {
             $groups[] = [MerchantProcessingSources::VERIFY, $network];
+            if (MerchantFundingPolicy::enabled()) $groups[] = [MerchantProcessingSources::FUNDING,$network];
             if (MerchantBalancePolicy::refreshEnabled()) $groups[] = [MerchantProcessingSources::BALANCE_REFRESH,$network];
             if (MerchantLedgerPolicy::enabled()) foreach ([MerchantProcessingSources::LEDGER_CHECKPOINT,MerchantProcessingSources::LEDGER_INCOMING,MerchantProcessingSources::LEDGER_OUTGOING] as $kind) $groups[]=[$kind,$network];
             if (config('merchant_processing.credit_deposits')) {
@@ -184,6 +189,13 @@ final class MerchantProcessingTasks
             if ($phase===MerchantFeeExecutor::SIGNED) $delay=5;
             elseif (in_array($phase,[MerchantFeeExecutor::UNKNOWN,MerchantFeeExecutor::SUBMITTED],true)) $delay=30;
             elseif ($phase===MerchantFeeExecutor::SIGNING) $delay=15;
+        }
+        if ($row->kind===MerchantProcessingSources::FUNDING) {
+            $phase=DB::table('merchant_funding_transfers as t')->join('outgoing_transfer_attempts as o','o.id','=','t.id')
+                ->where('t.funding_request_id',$row->subject_id)->value('o.status');
+            if ($phase===MerchantFundingExecutor::SIGNED) $delay=5;
+            elseif (in_array($phase,[MerchantFundingExecutor::UNKNOWN,MerchantFundingExecutor::SUBMITTED],true)) $delay=30;
+            elseif ($phase===MerchantFundingExecutor::SIGNING) $delay=15;
         }
         DB::table('merchant_processing_tasks')->where('id', $id)->where('state', 'running')
             ->where('lease_token', $token)->update([

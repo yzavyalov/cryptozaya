@@ -94,16 +94,18 @@ final class MerchantBalanceReport
             $k=$sweep->network.':'.$sweep->asset;
             if (isset($rows[$k])) $this->add($rows[$k],'sweep_reserved_units',$sweep->principal_units);
         }
+        $funding=\Illuminate\Support\Facades\Schema::hasTable('merchant_funding_transfers');
         $outgoing=DB::table('outgoing_transfer_attempts as o')
             ->join('merchant_wallets as w',fn($j)=>$j->on('w.id','=','o.wallet_id')->where('o.wallet_type','merchant_wallet'))
             ->leftJoin('merchant_sweep_transfers as s','s.id','=','o.id')->leftJoin('merchant_fee_transfers as f','f.id','=','o.id')
+            ->when($funding,fn($q)=>$q->leftJoin('merchant_funding_transfers as mt','mt.id','=','o.id'))
             ->where('w.merchant_id',$merchantId)->where(fn($q)=>$q->whereNotNull('o.active_sender')->orWhereNotIn('o.status',['confirmed','failed']))
-            ->get(['w.status as role','w.network as wallet_network','o.network','o.asset','o.amount','s.amount_units as sweep_units','f.amount_units as fee_units']);
+            ->get(['w.status as role','w.network as wallet_network','o.network','o.asset','o.amount','s.amount_units as sweep_units','f.amount_units as fee_units',...($funding?['mt.amount_units as funding_units']:[])]);
         foreach ($outgoing as $out) {
             $k=$out->network.':'.$out->asset;
             if (isset($rows[$k])) {
                 ++$rows[$k]['outgoing_count'];
-                $units=$out->sweep_units??$out->fee_units??null;
+                $units=$out->sweep_units??$out->fee_units??$out->funding_units??null;
                 if ($units===null && (is_string($out->amount)||is_int($out->amount))) $units=TransferEvidence::units((string)$out->amount,$rows[$k]['decimals']);
                 if ($units===null) ++$rows[$k]['outgoing_unknown_count'];
                 else $this->add($rows[$k],'outgoing_known_units',$units);
