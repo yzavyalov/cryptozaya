@@ -15,6 +15,21 @@ use App\Http\Controllers\ColdWalletController;
 
 Route::get('/', [PageController::class,'index'])->name('index');
 
+// Public checkout capability: no cabinet session, no mutation or CSRF form.
+Route::prefix('pay')->middleware('throttle:300,1')->withoutMiddleware([
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+    \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+    \Illuminate\Cookie\Middleware\EncryptCookies::class,
+    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+])->group(function () {
+    Route::get('/{token}', [\App\Http\Controllers\MerchantCheckoutController::class,'show'])
+        ->where('token','[a-f0-9]{64}')->name('merchant.checkout');
+    Route::get('/{token}/status', [\App\Http\Controllers\MerchantCheckoutController::class,'progress'])
+        ->where('token','[a-f0-9]{64}')->name('merchant.checkout.status');
+});
+
 Route::middleware(['cabinet'])->group(function (){
     Route::get('/cabinet', [PageController::class, 'cabinet'])->name('cabinet');
     Route::post('/logout', LogoutController::class)->name('logout');

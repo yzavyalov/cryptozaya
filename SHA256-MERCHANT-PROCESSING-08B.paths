@@ -1,0 +1,12 @@
+config/merchant_checkout.php
+database/migrations/2026_12_27_200000_add_merchant_checkout_access.php
+app/Services/Merchants/Payments/MerchantCheckout.php
+app/Services/Merchants/Payments/MerchantPaymentLinks.php
+app/Services/Operations/MerchantDepositService.php
+app/Http/Controllers/Api/OperationController.php
+app/Http/Controllers/MerchantCheckoutController.php
+routes/web.php
+resources/views/cabinet/merchants/integration.blade.php
+resources/views/checkout/payment.blade.php
+tests/Feature/MerchantCheckoutTest.php
+README-MERCHANT-PROCESSING-08B.md

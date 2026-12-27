@@ -2,6 +2,7 @@
 namespace App\Services\Operations;
 use App\Models\Merchant;
 use App\Services\Merchants\Payments\MerchantPaymentLinks;
+use App\Services\Merchants\Payments\MerchantCheckout;
 use App\Services\Operations\Sweep\MerchantSweepWallets;
 use App\Services\Operations\Fees\MerchantFeePolicy;
 use App\Models\MerchantWallet;
@@ -22,7 +23,10 @@ final class MerchantDepositService {
    if(Merchanttransaction::where('merchant_id',$owner->id)->where('type_transactions',1)->where('merchant_system_transaction_id',$d['transaction_id'])->exists())return response()->json(['code'=>'LEGACY_OPERATION_EXISTS'],409);
    $currency=DB::table('currencies')->where('name',$d['currency'])->where('network',$d['network'])->first();if(!$currency)return response()->json(['code'=>'INVALID_CURRENCY'],422);
    $context=MerchantPaymentLinks::enabled()?MerchantPaymentLinks::context((int)$owner->id,$d):null;
-   if (($context['mode']??null)==='redirect') return response()->json(['code'=>'REDIRECT_NOT_AVAILABLE'],409);
+   if (($context['mode']??null)==='redirect') {
+    if (!MerchantCheckout::enabled()) return response()->json(['code'=>'REDIRECT_NOT_AVAILABLE'],409);
+    $context=MerchantCheckout::prepare((int)$owner->id,$context);
+   }
    $raw=($d['network']==='ethereum'?app(EthereumService::class):app(TronService::class))->createWallet();$w=$raw['data']??$raw;
    $address=RecipientAddress::canonical($d['network'],(string)($w['address']??''));
    if(!$address||empty($w['encrypted_private_key'])||empty($w['publicKey'])||empty($w['hex']))throw new \RuntimeException('Wallet unavailable');
@@ -35,6 +39,7 @@ final class MerchantDepositService {
    if($expiry<0||$expiry>10080)throw new \RuntimeException('Invalid deposit expiration policy');
    $fields=['merchant_id'=>$owner->id,'request_key'=>$key,'request_hash'=>$hash,'merchant_transaction_id'=>$tx->id,'expires_at'=>$expiry>0?now()->addMinutes($expiry):null,'created_at'=>now(),'updated_at'=>now()];
    if ($context!==null) $fields['payment_context']=json_encode($context,JSON_THROW_ON_ERROR);
+   if (($context['mode']??null)==='redirect') $fields+=MerchantCheckout::issue((int)$owner->id,(int)$tx->id);
    DB::table('merchant_deposit_requests')->insert($fields);
    return $this->result($tx,$d,201);
   });}catch(\Throwable $e){return response()->json(['code'=>'DEPOSIT_UNAVAILABLE'],503);}
@@ -56,6 +61,6 @@ final class MerchantDepositService {
   $asset=CurrencyService::curencyForTronBlockchain($d['currency']);
   $progress=MerchantDepositProgress::response(MerchantDepositProgress::units($tx,$asset,$request->expires_at));
   if (!in_array((int)$tx->status,[1,2],true) || ((int)$tx->status===2)!==in_array($progress['payment_status'],['paid','overpaid'],true)) $progress['payment_status']='review_required';
-  $payment=MerchantPaymentLinks::response($tx,$request,$d['currency'],$progress);
+  $payment=MerchantCheckout::api($tx,$request,$d['currency'],$progress);
   return response()->json(['operation_id'=>$tx->id,'transaction_id'=>$d['transaction_id'],'user_id'=>$d['user_id'],'network'=>$d['network'],'currency'=>$d['currency'],'amount'=>$d['amount'],'address'=>$tx->wallet_to,'status'=>(int)$tx->status]+$progress+$payment,$status)->header('Cache-Control','private, no-store');}
 }

@@ -89,8 +89,15 @@
                                     </div>
                                 @endforeach
                             </div>
+                            <div class="small text-secondary mb-3">Hosted checkout: {{ \App\Services\Merchants\Payments\MerchantCheckout::enabled() ? 'enabled' : 'disabled' }}.
+                                @if($returnDestination=\App\Services\Merchants\Payments\MerchantCheckout::returnUrl((int)$owner->id))
+                                    Return destination: {{ $returnDestination }}
+                                @else
+                                    Return destination not configured by operator.
+                                @endif
+                            </div>
                             <h6>Wallet preferences</h6>
-                            <p class="small text-secondary">Applied to new H2H orders when payment links are enabled by the operator. Existing orders keep their saved preferences. Redirect is not active yet.</p>
+                            <p class="small text-secondary">Applied to new H2H orders when payment links are enabled by the operator. Existing orders keep their saved preferences. Hosted checkout requires operator enablement and an approved HTTPS origin.</p>
                             <div class="row g-2 mb-4">
                                 @foreach($wallets as $id=>$name)
                                     <div class="col-12 col-sm-6">

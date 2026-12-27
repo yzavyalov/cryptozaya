@@ -70,12 +70,12 @@ final class MerchantPaymentLinks
     }
 
     /** Current order and credited units are authoritative; never take payment parameters from query/body. */
-    public static function response(object $tx,object $request,string $currency,array $progress): array
+    public static function response(object $tx,object $request,string $currency,array $progress,bool $withQr=true): array
     {
         if (!self::enabled() || !isset($request->payment_context)) return [];
         $context=json_decode($request->payment_context,true,512,JSON_THROW_ON_ERROR);
         [$network,$asset,$decimals,$contract,$chain]=self::asset($currency,$tx->network);
-        if (!is_array($context) || ($context['version']??null)!==1 || ($context['mode']??null)!=='h2h'
+        if (!is_array($context) || ($context['version']??null)!==1 || !in_array($context['mode']??null,['h2h','redirect'],true)
             || ($context['currency']??null)!==$currency || ($context['network']??null)!==$network
             || ($context['asset']??null)!==$asset || ($context['decimals']??null)!==$decimals
             || !array_key_exists('contract',$context) || $context['contract']!==$contract || ($context['chain_id']??null)!==$chain)
@@ -101,17 +101,19 @@ final class MerchantPaymentLinks
         $open=(int)$tx->status===1 && in_array($progress['payment_status'],['pending','partially_paid'],true)
             && $remaining!=='0' && ($request->expires_at===null || now()->lt(Carbon::parse($request->expires_at)));
         $amount=WalletBalanceSnapshot::decimal($remaining,$decimals);
-        $data=['mode'=>'h2h','payable'=>$open,'network'=>$network,'chain_id'=>$chain,'asset'=>$asset,'contract'=>$contract,
+        $data=['mode'=>$context['mode'],'payable'=>$open,'network'=>$network,'chain_id'=>$chain,'asset'=>$asset,'contract'=>$contract,
             'address'=>$address,'remaining_amount'=>$amount,'remaining_units'=>$remaining,'qr_code'=>null,'payment_uri'=>null,
             'wallet_links'=>[],'unavailable_wallets'=>[]];
         if (!$open) return ['payment'=>$data];
 
         // Address-only is deliberate: no assumption about wallet-specific payment URI support.
         // Merchant must display network, token and remaining amount beside this QR.
+        if ($withQr) {
         $svg=(string)QrCode::format('svg')->size(280)->margin(4)->errorCorrection('M')->generate($address);
         if ($svg==='' || !str_contains($svg,'<svg')) throw new RuntimeException('QR generation failed.');
         $data['qr_code']=['format'=>'svg','content_type'=>'image/svg+xml','payload_type'=>'address',
             'payload'=>$address,'data_uri'=>'data:image/svg+xml;base64,'.base64_encode($svg)];
+        }
 
         $tail=$contract===null
             ? $address.'@'.$chain.'?value='.$remaining
