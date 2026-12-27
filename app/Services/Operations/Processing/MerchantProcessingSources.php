@@ -3,6 +3,9 @@
 namespace App\Services\Operations\Processing;
 
 use App\Services\Operations\IncomingVerificationService;
+use App\Services\Operations\Fees\MerchantFeePolicy;
+use App\Services\Operations\Fees\MerchantFeeLedger;
+use App\Services\Operations\Fees\MerchantFeePlanner;
 use App\Services\Operations\MerchantCallbackOutbox;
 use App\Services\Operations\MerchantDepositProcessor;
 use App\Services\Operations\OutgoingReconciliationService;
@@ -23,6 +26,9 @@ final class MerchantProcessingSources
     public const SWEEP_PLAN = 'plan_sweep';
     public const SWEEP_QUOTE = 'quote_sweep';
     public const SWEEP_EXECUTE = 'execute_sweep';
+    public const FEE_MAIN = 'fee_main_event';
+    public const FEE_SWEEP = 'fee_sweep_batch';
+    public const FEE_PLAN = 'fee_plan';
 
     public static function sweepEnabled(): bool
     {
@@ -47,6 +53,13 @@ final class MerchantProcessingSources
                 if (MerchantSweepExecutor::enabled()) $queues[] = self::queue(self::SWEEP_EXECUTE, $network);
             }
         }
+        foreach (['tron','ethereum'] as $network) {
+            if (MerchantFeePolicy::enabled()) {
+                $queues[] = self::queue(self::FEE_MAIN,$network);
+                $queues[] = self::queue(self::FEE_SWEEP,$network);
+                if (MerchantFeePolicy::planningEnabled()) $queues[] = self::queue(self::FEE_PLAN,$network);
+            }
+        }
         return $queues;
     }
 
@@ -66,19 +79,23 @@ final class MerchantProcessingSources
             self::SWEEP_PLAN => 'merchant-sweep-plan-'.$network,
             self::SWEEP_QUOTE => 'merchant-sweep-quote-'.$network,
             self::SWEEP_EXECUTE => 'merchant-sweep-execute-'.$network,
+            self::FEE_MAIN => 'merchant-fee-main-'.$network,
+            self::FEE_SWEEP => 'merchant-fee-sweep-'.$network,
+            self::FEE_PLAN => 'merchant-fee-plan-'.$network,
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
     }
 
-    private function incoming(bool $credit = false): Builder
+    private function incoming(bool $credit = false, bool $main = false): Builder
     {
         return DB::table('incoming_transfer_events as s')
             ->whereIn('s.network', ['tron', 'ethereum'])
-            ->where('s.status', $credit ? 'verified' : 'observed')
-            ->whereExists(function (Builder $q) use ($credit) {
+            ->where('s.status', ($credit || $main) ? 'verified' : 'observed')
+            ->whereExists(function (Builder $q) use ($credit,$main) {
                 $q->selectRaw('1')->from('merchant_wallets as w')
                     ->whereColumn('w.network', 's.network')
                     ->when($credit, fn (Builder $q) => $q->where('w.status', 1))
+                    ->when($main, fn (Builder $q) => $q->where('w.status', 3))
                     ->where(function (Builder $match) {
                         $match->where(function (Builder $eth) {
                             $eth->where('s.network', 'ethereum')
@@ -137,6 +154,9 @@ final class MerchantProcessingSources
     {
         if (in_array($kind, [self::SWEEP_PLAN, self::SWEEP_QUOTE], true) && !self::sweepEnabled()) return [];
         if ($kind===self::SWEEP_EXECUTE && !MerchantSweepExecutor::enabled()) return [];
+        if (in_array($kind,[self::FEE_MAIN,self::FEE_SWEEP],true) && !MerchantFeePolicy::enabled()) return [];
+        if ($kind===self::FEE_PLAN && !MerchantFeePolicy::planningEnabled()) return [];
+        $cast = DB::connection()->getDriverName() === 'sqlite' ? 'TEXT' : 'CHAR';
         $query = match ($kind) {
             self::VERIFY => $this->incoming(),
             self::CREDIT => $this->incoming(true),
@@ -146,12 +166,22 @@ final class MerchantProcessingSources
             self::SWEEP_QUOTE => $this->sweepQuotes(),
             self::SWEEP_EXECUTE => DB::table('merchant_sweep_batches as s')
                 ->whereIn('s.state',['ready_for_funding','ready_for_sweep','funding','funded','sweeping']),
+            self::FEE_MAIN => $this->incoming(false,true)->where('s.id','>=',MerchantFeePolicy::eventFloor())
+                ->whereNotExists(fn (Builder $q)=>$q->selectRaw('1')->from('merchant_fee_entries as f')
+                    ->where('f.source_type','main_event')->whereRaw("f.source_id = CAST(s.id AS $cast)")),
+            self::FEE_SWEEP => DB::table('merchant_sweep_batches as s')->where('s.state','collected')
+                ->whereExists(fn (Builder $q)=>$q->selectRaw('1')->from('merchant_sweep_receipts as r')
+                    ->whereColumn('r.sweep_batch_id','s.id')->where('r.incoming_transfer_credit_id','>=',MerchantFeePolicy::creditFloor()))
+                ->whereNotExists(fn (Builder $q)=>$q->selectRaw('1')->from('merchant_fee_entries as f')
+                    ->where('f.source_type','sweep_batch')->whereColumn('f.source_id','s.id')),
+            self::FEE_PLAN => DB::table('merchant_fee_entries as s')->where('s.state','pending')->whereNull('s.fee_batch_id')
+                ->whereExists(fn (Builder $q)=>$q->selectRaw('1')->from('merchant_fee_accounts as a')
+                    ->whereColumn('a.id','s.fee_account_id')->where('a.network',$network)),
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
-        if ($kind !== self::CALLBACK) {
+        if (!in_array($kind,[self::CALLBACK,self::FEE_PLAN],true)) {
             $query->where('s.network', $network);
         }
-        $cast = DB::connection()->getDriverName() === 'sqlite' ? 'TEXT' : 'CHAR';
         $query->whereNotExists(function (Builder $q) use ($kind, $cast) {
             $q->selectRaw('1')->from('merchant_processing_tasks as t')
                 ->where('t.kind', $kind)->whereRaw("t.subject_id = CAST(s.id AS $cast)");
@@ -163,6 +193,9 @@ final class MerchantProcessingSources
     /** Executes only the registered task type, with its independent opt-in. */
     public function execute(string $kind, string $subjectId): string
     {
+        if ($kind===self::FEE_MAIN) return app(MerchantFeeLedger::class)->accrueMain((int)$subjectId);
+        if ($kind===self::FEE_SWEEP) return app(MerchantFeeLedger::class)->accrueSweep($subjectId);
+        if ($kind===self::FEE_PLAN) return app(MerchantFeePlanner::class)->plan((int)$subjectId);
         if ($kind === self::SWEEP_EXECUTE) {
             return MerchantSweepExecutor::enabled() ? app(MerchantSweepExecutor::class)->process($subjectId) : 'retry';
         }

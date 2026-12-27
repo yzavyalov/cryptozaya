@@ -3,6 +3,7 @@
 namespace App\Services\Operations\Processing;
 
 use App\Jobs\Merchant\RunMerchantProcessingTask;
+use App\Services\Operations\Fees\MerchantFeePolicy;
 use App\Services\Operations\Sweep\MerchantSweepExecutor;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +31,11 @@ final class MerchantProcessingTasks
                 $groups[] = [MerchantProcessingSources::CREDIT, $network];
             }
             $groups[] = [MerchantProcessingSources::RECONCILE, $network];
+            if (MerchantFeePolicy::enabled()) {
+                $groups[] = [MerchantProcessingSources::FEE_MAIN,$network];
+                $groups[] = [MerchantProcessingSources::FEE_SWEEP,$network];
+                if (MerchantFeePolicy::planningEnabled()) $groups[] = [MerchantProcessingSources::FEE_PLAN,$network];
+            }
             if (MerchantProcessingSources::sweepEnabled()) {
                 $groups[] = [MerchantProcessingSources::SWEEP_PLAN, $network];
                 $groups[] = [MerchantProcessingSources::SWEEP_QUOTE, $network];
