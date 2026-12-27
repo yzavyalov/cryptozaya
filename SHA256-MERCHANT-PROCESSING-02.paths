@@ -1,0 +1,13 @@
+app/Services/Operations/MerchantDepositProcessor.php
+app/Services/Operations/MerchantDepositProgress.php
+app/Services/Operations/MerchantDepositService.php
+app/Services/Operations/IncomingCreditService.php
+app/Services/Operations/MerchantCallbackOutbox.php
+app/Http/Controllers/Api/OperationController.php
+app/Services/Operations/Processing/MerchantProcessingSources.php
+app/Services/Operations/Processing/MerchantProcessingTasks.php
+config/merchant_processing.php
+database/migrations/2026_12_26_170000_support_multiple_merchant_deposit_receipts.php
+tests/Feature/MerchantDepositProcessorTest.php
+tests/Feature/MerchantProcessingTasksTest.php
+README-MERCHANT-PROCESSING-02.md

@@ -25,6 +25,9 @@ final class MerchantProcessingTasks
         $groups = [];
         foreach (['tron', 'ethereum'] as $network) {
             $groups[] = [MerchantProcessingSources::VERIFY, $network];
+            if (config('merchant_processing.credit_deposits')) {
+                $groups[] = [MerchantProcessingSources::CREDIT, $network];
+            }
             $groups[] = [MerchantProcessingSources::RECONCILE, $network];
         }
         if (config('merchant_callbacks.enabled')) {
@@ -77,6 +80,9 @@ final class MerchantProcessingTasks
         $perQueue = max(1, intdiv($limit, count(MerchantProcessingSources::queues())));
         foreach (MerchantProcessingSources::queues() as $queue) {
             if ($queue === 'merchant-webhooks' && !config('merchant_callbacks.enabled')) {
+                continue;
+            }
+            if (str_starts_with($queue, 'merchant-credit-') && !config('merchant_processing.credit_deposits')) {
                 continue;
             }
             $ids = $this->due(DB::table('merchant_processing_tasks')->where('queue', $queue))

@@ -11,12 +11,12 @@ final class MerchantCallbackOutbox
     {
         return hash_hmac('sha256', $id."\n".$timestamp."\n".$body,$secret);
     }
-    public function enqueue(object $tx,string $event,string $hash,string $amount,string $asset): void
+    public function enqueue(object $tx,string $event,string $hash,string $amount,string $asset,int $receiptSequence=0,array $details=[]): void
     {
         if (DB::transactionLevel()<1) throw new RuntimeException('Transaction required');
         $id=(string)Str::uuid();
-        $payload=json_encode(['event_id'=>$id,'event'=>$event,'id'=>$tx->id,'merchant_id'=>$tx->merchant_id,'merchant_system_transaction_id'=>$tx->merchant_system_transaction_id,'merchant_system_user_id'=>$tx->merchant_system_user_id,'network'=>$tx->network,'amount'=>$amount,'asset'=>$asset,'tx_hash'=>$hash],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
-        DB::table('merchant_callback_outbox')->insert(['id'=>$id,'merchant_id'=>$tx->merchant_id,'merchant_transaction_id'=>$tx->id,'event'=>$event,'payload'=>$payload,'status'=>'pending','attempts'=>0,'next_attempt_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+        $payload=json_encode(['event_id'=>$id,'event'=>$event,'id'=>$tx->id,'merchant_id'=>$tx->merchant_id,'merchant_system_transaction_id'=>$tx->merchant_system_transaction_id,'merchant_system_user_id'=>$tx->merchant_system_user_id,'network'=>$tx->network,'amount'=>$amount,'asset'=>$asset,'tx_hash'=>$hash]+$details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        DB::table('merchant_callback_outbox')->insert(['id'=>$id,'merchant_id'=>$tx->merchant_id,'merchant_transaction_id'=>$tx->id,'event'=>$event,'payload'=>$payload,'status'=>'pending','attempts'=>0,'next_attempt_at'=>now(),'created_at'=>now(),'updated_at'=>now()]+($receiptSequence===0?[]:['receipt_sequence'=>$receiptSequence]));
     }
     public static function publicIp(string $ip): bool
     {

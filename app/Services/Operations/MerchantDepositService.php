@@ -24,9 +24,15 @@ final class MerchantDepositService {
    foreach(['wallets','merchant_wallets'] as $table){if(DB::table($table)->where('network',$d['network'])->where('number',$address)->exists())throw new \RuntimeException('Address collision');}
    MerchantWallet::create(['merchant_id'=>$owner->id,'merchant_user_id'=>$d['user_id'],'merchant_transaction_id'=>$d['transaction_id'],'status'=>1,'network'=>$d['network'],'number'=>$address,'hex'=>$w['hex'],'public_key'=>$w['publicKey'],'private_key'=>EncodeService::encrypte(json_encode($w['encrypted_private_key'],JSON_THROW_ON_ERROR))]);
    $tx=Merchanttransaction::create(['merchant_id'=>$owner->id,'type_transactions'=>1,'status'=>1,'network'=>$d['network'],'wallet_to'=>$address,'merchant_system_user_id'=>$d['user_id'],'merchant_system_transaction_id'=>$d['transaction_id'],'sum'=>$d['amount'],'currency_id'=>$currency->id]);
-   DB::table('merchant_deposit_requests')->insert(['merchant_id'=>$owner->id,'request_key'=>$key,'request_hash'=>$hash,'merchant_transaction_id'=>$tx->id,'created_at'=>now(),'updated_at'=>now()]);
+   $expiry=(int)config('merchant_processing.deposit_expiry_minutes',0);
+   if($expiry<0||$expiry>10080)throw new \RuntimeException('Invalid deposit expiration policy');
+   DB::table('merchant_deposit_requests')->insert(['merchant_id'=>$owner->id,'request_key'=>$key,'request_hash'=>$hash,'merchant_transaction_id'=>$tx->id,'expires_at'=>$expiry>0?now()->addMinutes($expiry):null,'created_at'=>now(),'updated_at'=>now()]);
    return $this->result($tx,$d,201);
   });}catch(\Throwable $e){return response()->json(['code'=>'DEPOSIT_UNAVAILABLE'],503);}
  }
- private function result(Merchanttransaction $tx,array $d,int $status){return response()->json(['operation_id'=>$tx->id,'transaction_id'=>$d['transaction_id'],'user_id'=>$d['user_id'],'network'=>$d['network'],'currency'=>$d['currency'],'amount'=>$d['amount'],'address'=>$tx->wallet_to,'status'=>(int)$tx->status],$status);}
+ private function result(Merchanttransaction $tx,array $d,int $status){
+  $request=DB::table('merchant_deposit_requests')->where('merchant_transaction_id',$tx->id)->where('merchant_id',$tx->merchant_id)->first();
+  $asset=CurrencyService::curencyForTronBlockchain($d['currency']);
+  $progress=MerchantDepositProgress::response(MerchantDepositProgress::units($tx,$asset,$request->expires_at));
+  return response()->json(['operation_id'=>$tx->id,'transaction_id'=>$d['transaction_id'],'user_id'=>$d['user_id'],'network'=>$d['network'],'currency'=>$d['currency'],'amount'=>$d['amount'],'address'=>$tx->wallet_to,'status'=>(int)$tx->status]+$progress,$status);}
 }

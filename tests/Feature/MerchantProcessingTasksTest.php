@@ -28,6 +28,7 @@ final class MerchantProcessingTasksTest extends TestCase
                 'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => true,
             ],
             'merchant_processing.enabled' => true,
+            'merchant_processing.credit_deposits' => false,
             'merchant_callbacks.enabled' => false,
             'merchant_callbacks.destinations' => [],
             'cache.default' => 'array',

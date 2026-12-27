@@ -4,25 +4,32 @@ namespace App\Services\Operations\Processing;
 
 use App\Services\Operations\IncomingVerificationService;
 use App\Services\Operations\MerchantCallbackOutbox;
+use App\Services\Operations\MerchantDepositProcessor;
 use App\Services\Operations\OutgoingReconciliationService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
-/** Phase one only: verify evidence, reconcile existing broadcasts, deliver existing callbacks. */
+/** Verify, credit, reconcile and deliver; never sign or broadcast. */
 final class MerchantProcessingSources
 {
     public const VERIFY = 'verify_incoming';
+    public const CREDIT = 'credit_deposit';
     public const RECONCILE = 'reconcile_outgoing';
     public const CALLBACK = 'deliver_callback';
 
     public static function queues(): array
     {
-        return [
+        $queues = [
             'merchant-verify-tron', 'merchant-verify-ethereum',
             'merchant-reconcile-tron', 'merchant-reconcile-ethereum',
             'merchant-webhooks',
         ];
+        if (config('merchant_processing.credit_deposits')) {
+            $queues[] = 'merchant-credit-tron';
+            $queues[] = 'merchant-credit-ethereum';
+        }
+        return $queues;
     }
 
     public static function queue(string $kind, ?string $network = null): string
@@ -36,19 +43,21 @@ final class MerchantProcessingSources
 
         return match ($kind) {
             self::VERIFY => 'merchant-verify-'.$network,
+            self::CREDIT => 'merchant-credit-'.$network,
             self::RECONCILE => 'merchant-reconcile-'.$network,
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
     }
 
-    private function incoming(): Builder
+    private function incoming(bool $credit = false): Builder
     {
         return DB::table('incoming_transfer_events as s')
             ->whereIn('s.network', ['tron', 'ethereum'])
-            ->where('s.status', 'observed')
-            ->whereExists(function (Builder $q) {
+            ->where('s.status', $credit ? 'verified' : 'observed')
+            ->whereExists(function (Builder $q) use ($credit) {
                 $q->selectRaw('1')->from('merchant_wallets as w')
                     ->whereColumn('w.network', 's.network')
+                    ->when($credit, fn (Builder $q) => $q->where('w.status', 1))
                     ->where(function (Builder $match) {
                         $match->where(function (Builder $eth) {
                             $eth->where('s.network', 'ethereum')
@@ -90,6 +99,7 @@ final class MerchantProcessingSources
     {
         $query = match ($kind) {
             self::VERIFY => $this->incoming(),
+            self::CREDIT => $this->incoming(true),
             self::RECONCILE => $this->outgoing(),
             self::CALLBACK => $this->callbacks(),
             default => throw new InvalidArgumentException('Unknown processing kind.'),
@@ -106,7 +116,7 @@ final class MerchantProcessingSources
         return $query->orderBy('s.created_at')->orderBy('s.id')->limit($limit)->get(['s.id']);
     }
 
-    /** Never broadcasts funds, credits a deposit or changes commission balances. */
+    /** Never broadcasts funds or changes available/commission balances. */
     public function execute(string $kind, string $subjectId): string
     {
         if ($kind === self::VERIFY) {
@@ -115,6 +125,14 @@ final class MerchantProcessingSources
                 return $this->sourceGone('incoming_transfer_events', $subjectId, ['verified', 'credited']);
             }
             return app(IncomingVerificationService::class)->verify($row) ? 'done' : 'retry';
+        }
+        if ($kind === self::CREDIT) {
+            if (!config('merchant_processing.credit_deposits')) return 'retry';
+            return match (app(MerchantDepositProcessor::class)->process((int) $subjectId)) {
+                'credited', 'already_credited' => 'done',
+                'review' => 'review',
+                default => 'retry',
+            };
         }
         if ($kind === self::RECONCILE) {
             $row = $this->outgoing()->where('s.id', $subjectId)->first();

@@ -24,6 +24,13 @@ final class IncomingCreditService
     // Explicit operator action only. Never adds to the live on-chain balance.
     public function credit(int $eventId, ?int $merchantTransactionId=null): string
     {
+        // Explicit operator action for registered API orders uses the same attribution and deduplication rules.
+        if ($merchantTransactionId !== null
+            && DB::table('merchant_deposit_requests')->where('merchant_transaction_id', $merchantTransactionId)->exists()) {
+            $result = app(MerchantDepositProcessor::class)->process($eventId, $merchantTransactionId);
+            if (!in_array($result, ['credited', 'already_credited'], true)) throw new RuntimeException('Deposit requires review or verification');
+            return $result === 'already_credited' ? 'already credited' : 'credited';
+        }
         return DB::transaction(function () use ($eventId,$merchantTransactionId) {
             $event=DB::table('incoming_transfer_events')->where('id',$eventId)->lockForUpdate()->first();
             if (!$event) throw new RuntimeException('Event not found');
