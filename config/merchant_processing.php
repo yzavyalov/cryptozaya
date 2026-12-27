@@ -9,9 +9,11 @@ return [
     'sweep_first_credit_id' => env('MERCHANT_SWEEP_FIRST_CREDIT_ID'),
     'sweep_execution' => env('MERCHANT_SWEEP_EXECUTION_ENABLED', false),
     'sweep_broadcast' => env('MERCHANT_SWEEP_BROADCAST_ENABLED', false),
-    // 04A: accounting and batch reservations only, no transfer.
+    // Fee accounting, planning and execution are independently gated.
     'fee_accrual' => env('MERCHANT_FEE_ACCRUAL_ENABLED', false),
     'fee_planning' => env('MERCHANT_FEE_PLANNING_ENABLED', false),
+    'fee_execution' => env('MERCHANT_FEE_EXECUTION_ENABLED', false),
+    'fee_broadcast' => env('MERCHANT_FEE_BROADCAST_ENABLED', false),
     'fee_first_event_id' => env('MERCHANT_FEE_FIRST_EVENT_ID'),
     'fee_first_credit_id' => env('MERCHANT_FEE_FIRST_CREDIT_ID'),
     'fee_wallets' => [

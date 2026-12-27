@@ -92,6 +92,57 @@ final class MerchantFeeLedger
         return hash_equals($row->request_hash,hash('sha256',json_encode([$batch->id,'sweep',$intent],JSON_THROW_ON_ERROR)));
     }
 
+    /** Rebind a reserved fee to its original verified source before signing. */
+    public function sourceMatches(object $account, object $entry): bool
+    {
+        if ($entry->source_type==='sweep_batch' && $entry->classification==='sweep') {
+            $batch=DB::table('merchant_sweep_batches')->where('id',$entry->source_id)->first();
+            $row=$this->sweepTransfer($entry->source_id);
+            $matches=$batch && $row && $this->validSweep($batch,$row)
+                && (int)$batch->main_wallet_id===(int)$account->main_wallet_id
+                && (int)$batch->merchant_id===(int)$account->merchant_id && $batch->network===$account->network
+                && $batch->asset===$account->asset && $batch->main_address===$account->main_address
+                && $batch->principal_units===$entry->base_units && TransferEvidence::hex($row->tx_hash)===$entry->evidence_hash;
+            if (!$matches) return false;
+            $receipts=DB::table('merchant_sweep_receipts as r')->join('incoming_transfer_credits as c','c.id','=','r.incoming_transfer_credit_id')
+                ->join('incoming_transfer_events as e','e.id','=','c.incoming_transfer_event_id')
+                ->where('r.sweep_batch_id',$batch->id)->get(['r.amount_units as reserved_units','c.*','e.status as event_status',
+                    'e.amount_units as event_units','e.network as event_network','e.asset as event_asset','e.recipient as event_recipient']);
+            if ($receipts->count()!==(int)$batch->receipt_count || $receipts->isEmpty() || $receipts->count()>500) return false;
+            $sum='0';
+            foreach ($receipts as $receipt) {
+                if ($receipt->wallet_type!=='merchant' || (int)$receipt->merchant_id!==(int)$batch->merchant_id
+                    || (int)$receipt->wallet_id!==(int)$batch->source_wallet_id || (int)$receipt->merchant_transaction_id!==(int)$batch->merchant_transaction_id
+                    || $receipt->network!==$batch->network || $receipt->asset!==$batch->asset || $receipt->event_status!=='credited'
+                    || $receipt->event_network!==$batch->network || $receipt->event_asset!==$batch->asset
+                    || $receipt->amount_units!==$receipt->reserved_units || $receipt->event_units!==$receipt->reserved_units
+                    || !$this->validUnits($receipt->reserved_units)
+                    || !IncomingCreditService::addressMatches($batch->network,$batch->source_address,$receipt->event_recipient)) return false;
+                $sum=ExactUnits::add($sum,$receipt->reserved_units);
+            }
+            return $sum===$entry->base_units;
+        }
+        if ($entry->source_type!=='main_event' || $entry->classification!=='external'
+            || !preg_match('/^[1-9][0-9]{0,17}$/D',$entry->source_id)) return false;
+        $event=DB::table('incoming_transfer_events')->where('id',$entry->source_id)->first();
+        if (!$event || $event->status!=='verified' || $event->network!==$account->network || $event->asset!==$account->asset
+            || (int)$event->decimals!==(int)$account->decimals || $event->amount_units!==$entry->base_units
+            || $event->tx_hash!==$entry->evidence_hash || !IncomingCreditService::addressMatches($account->network,$account->main_address,$event->recipient)
+            || !RecipientAddress::canonical($account->network,$event->sender)) return false;
+        $boundary=DB::table('crypto_scan_boundaries')->where('network',$account->network)->first();
+        if (!$boundary || (int)$boundary->first_credit_block<=0
+            || !CreditBoundary::allows($account->network,(int)$event->block_number,(int)$boundary->first_credit_block)) return false;
+        $native=$account->network==='ethereum'?'ETH':'TRX';
+        if ($account->asset===$native) {
+            if ($event->event_key!=='native:0' || $event->token_address!==null) return false;
+        } else {
+            $token=$account->network==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':config('services.ethereum.tokens.'.strtolower($account->asset));
+            if (!is_string($token) || RecipientAddress::canonical($account->network,$token)!==$event->token_address
+                || !preg_match('/^log:(0|[1-9][0-9]*)$/D',$event->event_key)) return false;
+        }
+        return !MerchantSweepWallets::addressQuery('merchant_wallets',$account->network,$event->sender)->exists();
+    }
+
     public function accrueSweep(string $id): string
     {
         if (!MerchantFeePolicy::enabled()) return 'retry';

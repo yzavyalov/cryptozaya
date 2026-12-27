@@ -97,6 +97,7 @@ final class MerchantFeeLedgerTest extends TestCase
             '2026_12_27_100000_create_merchant_sweep_plans.php',
             '2026_12_27_110000_create_merchant_sweep_transfers.php',
             '2026_12_27_120000_create_merchant_fee_ledger.php',
+            '2026_12_27_130000_create_merchant_fee_transfers.php',
         ] as $migration) (require database_path('migrations/'.$migration))->up();
 
         DB::table('merchants')->insert([['id' => 1, 'status' => 2], ['id' => 2, 'status' => 2]]);
@@ -359,5 +360,131 @@ final class MerchantFeeLedgerTest extends TestCase
         $this->assertSame(1,$tasks->discover(100));
         $this->assertSame(1,DB::table('merchant_processing_tasks')->where('kind',MerchantProcessingSources::FEE_PLAN)->count());
         Http::assertNothingSent();
+    }
+
+    private function plannedFee(): string
+    {
+        $this->mainEvent(1,'100000000');
+        $this->assertSame('done',$this->ledger()->accrueMain(1));
+        $this->assertSame('done',$this->feePlanner()->plan((int)$this->entry('main_event','1')->id));
+        return $this->entry('main_event','1')->fee_batch_id;
+    }
+
+    private function feeExecutorMocks(string $assetBalance='100000000',string $nativeBalance='1000000'): array
+    {
+        $quote=\Mockery::mock(\App\Services\Operations\Sweep\MerchantSweepQuoteProvider::class);
+        $quote->shouldReceive('quote')->andReturnUsing(fn($network,$asset,$from,$to,$amount)=>
+            \App\Services\Operations\OutgoingPreflight::describe($network,$asset,TransferEvidence::units($amount,6),$assetBalance,$nativeBalance,'100'));
+        $this->app->instance(\App\Services\Operations\Sweep\MerchantSweepQuoteProvider::class,$quote);
+        $gateway=\Mockery::mock(\App\Services\Operations\Sweep\MerchantSweepGateway::class);
+        $proof=\Mockery::mock(\App\Services\Operations\OutgoingReconciliationService::class);
+        $this->app->instance(\App\Services\Operations\Sweep\MerchantSweepGateway::class,$gateway);
+        $this->app->instance(\App\Services\Operations\OutgoingReconciliationService::class,$proof);
+        return [$gateway,$proof,app(\App\Services\Operations\Fees\MerchantFeeExecutor::class)];
+    }
+
+    public function test_fee_execution_opt_in_and_lost_reply_is_never_rebroadcast(): void
+    {
+        $id=$this->plannedFee();
+        [$gateway,$proof,$executor]=$this->feeExecutorMocks();
+        $hash='0x'.str_repeat('a',64);
+        $unsigned='0x0102'; $signature='0x'.str_repeat('b',130);
+        $gateway->shouldReceive('sign')->once()->andReturn(compact('unsigned','signature','hash'));
+        $gateway->shouldReceive('verify')->once()->andReturn(['verified'=>true,'hash'=>$hash]);
+        $gateway->shouldReceive('broadcastFee')->once()->andReturnUsing(function () use ($hash) {
+            $row=DB::table('outgoing_transfer_attempts')->where('source','merchant_fee')->first();
+            $transfer=DB::table('merchant_fee_transfers')->where('id',$row->id)->first();
+            $this->assertSame(0,DB::transactionLevel());
+            $this->assertSame('fee_unknown',$row->status);
+            $this->assertSame($hash,$row->tx_hash);
+            $this->assertNotNull($transfer->broadcast_claimed_at);
+            $this->assertStringNotContainsString('unsigned',$transfer->signed_payload);
+            throw new \RuntimeException('simulated lost reply');
+        });
+        $proof->shouldReceive('finalizedEvidence')->twice()->withArgs(fn($row)=>$row->tx_hash===$hash && $row->amount==='0.5')
+            ->andReturn(null,'confirmed');
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame(0,DB::table('merchant_fee_transfers')->count());
+        config(['merchant_processing.fee_execution'=>true,'merchant_processing.fee_broadcast'=>false]);
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame('fee_signed',DB::table('outgoing_transfer_attempts')->where('source','merchant_fee')->value('status'));
+        $this->assertSame('retry',$executor->process($id));
+        config(['merchant_processing.fee_broadcast'=>true]);
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame('reserved',$this->entry('main_event','1')->state);
+        $this->assertSame('done',$executor->process($id));
+        $this->assertSame('done',$executor->process($id));
+        $this->assertSame('paid',$this->entry('main_event','1')->state);
+        $this->assertNull(DB::table('outgoing_transfer_attempts')->where('source','merchant_fee')->value('active_sender'));
+        $this->assertNull(DB::table('merchant_fee_transfers')->value('signed_payload'));
+    }
+
+    public function test_fee_reserve_blocks_underfunded_settlement_and_survives_disabled_accounting(): void
+    {
+        $id=$this->plannedFee();
+        $this->mainEvent(2,'200000000');
+        $this->assertSame('done',$this->ledger()->accrueMain(2));
+        config(['merchant_processing.fee_execution'=>true]);
+        [$gateway,$proof,$executor]=$this->feeExecutorMocks('1000000');
+        try { $executor->process($id); $this->fail('Underfunded settlement must be rejected.'); }
+        catch (\RuntimeException $e) { $this->assertSame('Merchant fee reserve insufficient.',$e->getMessage()); }
+        $this->assertSame(0,DB::table('merchant_fee_transfers')->count());
+        config(['merchant_processing.fee_accrual'=>false]);
+        $wallet=DB::table('merchant_wallets')->where('id',2)->first();
+        $this->assertTrue(\App\Services\Operations\Fees\MerchantFeeLiabilities::applies($wallet));
+        $q=\App\Services\Operations\OutgoingPreflight::describe('ethereum','USDT','1000000','2000000','1000000','100');
+        $this->expectException(\RuntimeException::class);
+        DB::transaction(fn()=>\App\Services\Operations\Fees\MerchantFeeLiabilities::assertFunds($wallet,'USDT',$q));
+    }
+
+    public function test_fee_execution_rejects_modified_source(): void
+    {
+        $id=$this->plannedFee();
+        config(['merchant_processing.fee_execution'=>true]);
+        [$gateway,$proof,$executor]=$this->feeExecutorMocks();
+        DB::table('incoming_transfer_events')->where('id',1)->update(['amount_units'=>'200000000']);
+        $this->assertSame('review',$executor->process($id));
+        $this->assertSame('reserved',$this->entry('main_event','1')->state);
+        $this->assertSame(0,DB::table('merchant_fee_transfers')->count());
+    }
+
+    public function test_fee_execution_queue_discovery_is_idempotent(): void
+    {
+        $id=$this->plannedFee();
+        $tasks=app(MerchantProcessingTasks::class);
+        $tasks->discover(100);
+        $this->assertSame(0,DB::table('merchant_processing_tasks')->where('kind','fee_execute')->count());
+        config(['merchant_processing.fee_execution'=>true]);
+        $tasks->discover(100); $tasks->discover(100);
+        $this->assertSame(1,DB::table('merchant_processing_tasks')->where('kind','fee_execute')->where('subject_id',$id)->count());
+    }
+
+    public function test_grouped_fee_uses_one_transfer_and_finalized_failure_keeps_reservations(): void
+    {
+        $a=$this->collection(1,'100000000');
+        $b=$this->collection(2,'200000000');
+        $this->assertSame('done',$this->ledger()->accrueSweep($a->id));
+        $this->assertSame('done',$this->ledger()->accrueSweep($b->id));
+        $entry=$this->entry('sweep_batch',$a->id);
+        $this->assertSame('done',$this->feePlanner()->plan((int)$entry->id));
+        $id=$this->entry('sweep_batch',$a->id)->fee_batch_id;
+        $this->assertSame($id,$this->entry('sweep_batch',$b->id)->fee_batch_id);
+        config(['merchant_processing.fee_execution'=>true,'merchant_processing.fee_broadcast'=>true]);
+        [$gateway,$proof,$executor]=$this->feeExecutorMocks();
+        $hash='0x'.str_repeat('f',64); $unsigned='0x0102'; $signature='0x'.str_repeat('b',130);
+        $gateway->shouldReceive('sign')->once()->withArgs(fn($intent,$key)=>$intent['amount']==='1.5')->andReturn(compact('unsigned','signature','hash'));
+        $gateway->shouldReceive('verify')->once()->andReturn(['verified'=>true,'hash'=>$hash]);
+        $gateway->shouldReceive('broadcastFee')->once()->andReturn(['status'=>'submitted','hash'=>$hash]);
+        $proof->shouldReceive('finalizedEvidence')->once()->andReturn('failed');
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame('retry',$executor->process($id));
+        $this->assertSame('review',$executor->process($id));
+        $this->assertSame(1,DB::table('merchant_fee_transfers')->count());
+        $this->assertSame(2,DB::table('merchant_fee_entries')->where('fee_batch_id',$id)->where('state','reserved')->count());
+        $this->assertSame('review',DB::table('merchant_fee_batches')->where('id',$id)->value('state'));
+        $this->assertNull(DB::table('outgoing_transfer_attempts')->where('source','merchant_fee')->value('active_sender'));
     }
 }

@@ -16,6 +16,8 @@ final class InspectMerchantFees extends Command
     {
         $this->info('Accrual: '.(config('merchant_processing.fee_accrual')?'enabled':'disabled'));
         $this->info('Planning: '.(config('merchant_processing.fee_planning')?'enabled':'disabled'));
+        $this->info('Execution: '.(config('merchant_processing.fee_execution')?'enabled':'disabled'));
+        $this->info('Broadcast: '.(config('merchant_processing.fee_broadcast')?'enabled':'disabled'));
         $this->info('First eligible event: '.(MerchantFeePolicy::eventFloor()??'not configured'));
         $this->info('First eligible sweep credit: '.(MerchantFeePolicy::creditFloor()??'not configured'));
         $this->info('TRON fee wallet: '.(MerchantFeePolicy::serviceAddress('tron')===null?'not configured':'configured'));
@@ -32,6 +34,14 @@ final class InspectMerchantFees extends Command
         $batches=DB::table('merchant_fee_batches')->selectRaw('network,asset,kind,state,COUNT(*) AS total')
             ->groupBy('network','asset','kind','state')->orderBy('network')->orderBy('asset')->get();
         $this->table(['Network','Asset','Kind','State','Batches'],$batches->map(fn($r)=>[$r->network,$r->asset,$r->kind,$r->state,$r->total])->all());
+        if (\Illuminate\Support\Facades\Schema::hasTable('merchant_fee_transfers')) {
+            $rows=DB::table('merchant_fee_transfers as t')->join('outgoing_transfer_attempts as o','o.id','=','t.id')
+                ->selectRaw('o.network,o.status,COUNT(*) AS total')->groupBy('o.network','o.status')->get();
+            $this->table(['Network','Transfer status','Count'],$rows->map(fn($r)=>[$r->network,$r->status,$r->total])->all());
+            $rows=DB::table('merchant_fee_transfers as t')->join('outgoing_transfer_attempts as o','o.id','=','t.id')
+                ->whereNotIn('o.status',['confirmed','failed'])->limit(100)->get(['o.id','t.fee_batch_id','o.status','o.tx_hash','t.broadcast_claimed_at']);
+            $this->table(['Operation','Batch','Status','Expected hash','Claimed'],$rows->map(fn($r)=>[$r->id,$r->fee_batch_id,$r->status,$r->tx_hash,$r->broadcast_claimed_at])->all());
+        }
         return self::SUCCESS;
     }
 }

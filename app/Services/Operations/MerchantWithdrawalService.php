@@ -44,7 +44,7 @@ class MerchantWithdrawalService
                 if ($existing) return ['existing'=>$existing];
                 if (Merchanttransaction::where('merchant_id',$owner->id)->where('type_transactions',2)->where('merchant_system_transaction_id',$data['transaction_id'])->exists()) return ['legacy'=>true];
                 $wallet = $owner->withDrawWallet()->where('network',$network)->lockForUpdate()->first();
-                if (!$wallet || !$wallet->private_key) return ['unavailable'=>true];
+                if (!$wallet || (int)$wallet->status!==2 || !$wallet->private_key) return ['unavailable'=>true];
                 $sender = $network === 'ethereum' ? strtolower($wallet->number) : $wallet->number;
                 $id = (string) Str::uuid();
                 $tx = Merchanttransaction::create(['merchant_id'=>$owner->id,'type_transactions'=>2,'status'=>6,'network'=>$network,'wallet_from'=>$sender,'wallet_to'=>$to,'merchant_system_user_id'=>$data['user_id'],'merchant_system_transaction_id'=>$data['transaction_id'],'sum'=>$amount,'currency_id'=>$currencyId]);
@@ -62,6 +62,7 @@ class MerchantWithdrawalService
         $id = $claim['id'];
         try {
             app(OutgoingPreflight::class)->check($network,$asset,$claim['wallet']->number,$to,$amount);
+            \App\Services\Operations\Fees\MerchantFeeLiabilities::guardLegacy($claim['wallet'],$asset,$to,$amount);
         } catch (\Throwable $e) {
             DB::transaction(function () use ($id) {
                 $row=DB::table('outgoing_transfer_attempts')->where('id',$id)->lockForUpdate()->first();

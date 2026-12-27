@@ -90,7 +90,7 @@ class OutgoingReconciliationService
     /** Read only: exact finalized evidence for the separately journaled sweep executor. */
     public function finalizedEvidence(object $row): ?string
     {
-        if (!$row->tx_hash || ($row->source ?? null) !== 'merchant_sweep') return null;
+        if (!$row->tx_hash || !in_array($row->source ?? null,['merchant_sweep','merchant_fee'],true)) return null;
         return match ($row->network) {
             'ethereum' => $this->ethereum($row, true),
             'tron' => $this->tron($row),

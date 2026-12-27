@@ -3,6 +3,7 @@
 namespace App\Services\Operations\Sweep;
 
 use App\Services\Operations\CreditBoundary;
+use App\Services\Operations\Fees\MerchantFeeLiabilities;
 use App\Services\Operations\CurrencyService;
 use App\Services\Operations\IncomingCreditService;
 use App\Services\Operations\OutgoingPreflight;
@@ -186,6 +187,13 @@ final class MerchantSweepExecutor
             $amount = WalletBalanceSnapshot::decimal($units,$asset==='ETH'?18:6);
             TransferForm::validate($batch->network,$asset,$amount,$recipient);
             if ($fee==='0' || ($fund && $units==='0')) return $this->review($batch,'invalid_transfer_amount');
+            if ($fund) {
+                $main=DB::table('merchant_wallets')->where('id',$walletId)->lockForUpdate()->first();
+                if (MerchantFeeLiabilities::applies($main)) {
+                    MerchantFeeLiabilities::assertFunds($main,$asset,OutgoingPreflight::describe($batch->network,$asset,$units,
+                        $batch->main_native_units,$batch->main_native_units,$fee));
+                }
+            }
             $intent = ['network'=>$batch->network,'asset'=>$asset,'sender'=>$sender,'recipient'=>$recipient,'amount'=>$amount,'maxFeeUnits'=>$fee];
             $operation = (string) Str::uuid();
             DB::table('outgoing_transfer_attempts')->insert([
@@ -217,15 +225,41 @@ final class MerchantSweepExecutor
             : preg_match('/^(?:[a-fA-F0-9]{2})+$/D',$unsigned)===1 && preg_match('/^[a-fA-F0-9]{130}$/D',$signature)===1;
     }
 
+    private function fundingQuote(object $transfer): ?array
+    {
+        if ($transfer->purpose!=='funding') return null;
+        $wallet=DB::table('merchant_wallets')->where('id',$transfer->wallet_id)->first();
+        if (!$wallet || !MerchantFeeLiabilities::applies($wallet)) return null;
+        $intent=$this->intent($transfer);
+        $quote=app(MerchantSweepQuoteProvider::class)->quote($intent['network'],$intent['asset'],$intent['sender'],$intent['recipient'],$intent['amount']);
+        if (OutgoingPreflight::integer($quote['amount_units']??null)!==$transfer->amount_units
+            || !OutgoingPreflight::sufficient($transfer->max_fee_units,$quote['fee_units']??'')) throw new RuntimeException('Funding quote exceeds fee cap.');
+        $quote['fee_units']=$transfer->max_fee_units;
+        return $quote;
+    }
+
+    private function checkFundingReserve(object $transfer,?array $quote): void
+    {
+        if ($transfer->purpose!=='funding') return;
+        $wallet=DB::table('merchant_wallets')->where('id',$transfer->wallet_id)->lockForUpdate()->first();
+        if (!$wallet || (int)$wallet->status!==3) throw new RuntimeException('Funding wallet changed.');
+        if (MerchantFeeLiabilities::applies($wallet)) {
+            if ($quote===null) throw new RuntimeException('Fee accounting changed; refresh funding quote.');
+            MerchantFeeLiabilities::assertFunds($wallet,$transfer->asset,$quote);
+        }
+    }
+
     private function sign(object $batch, object $transfer): string
     {
+        $quote=$this->fundingQuote($transfer);
         // Recheck identity and own operation; the gateway also checks live balance, fee and sender.
-        $key = DB::transaction(function () use ($batch,$transfer) {
+        $key = DB::transaction(function () use ($batch,$transfer,$quote) {
             $current = $this->batch($batch->id,true);
             $row = $this->transfer($batch->id,$transfer->purpose,true);
             if (!$current || !$row || $row->id !== $transfer->id || $row->status !== self::SIGNING
                 || $row->tx_hash !== null || $row->signed_payload !== null || !$this->matches($current,$row)) return null;
             if (!$this->identity($current)) { $this->review($current,'identity_changed'); return null; }
+            $this->checkFundingReserve($row,$quote);
             return DB::table('merchant_wallets')->where('id',$row->wallet_id)->value('private_key');
         },3);
         if (!is_string($key) || $key==='') return 'retry';
@@ -254,8 +288,9 @@ final class MerchantSweepExecutor
     private function broadcast(object $batch, object $transfer): string
     {
         if (config('merchant_processing.sweep_broadcast')!==true) return 'retry';
+        $quote=$this->fundingQuote($transfer);
         // BEFORE entering any broadcast-capable call, commit a one-time claim.
-        $claim = DB::transaction(function () use ($batch,$transfer) {
+        $claim = DB::transaction(function () use ($batch,$transfer,$quote) {
             $current = $this->batch($batch->id,true);
             $row = $this->transfer($batch->id,$transfer->purpose,true);
             if (!$current || !$row || $row->id!==$transfer->id || $row->status!==self::SIGNED
@@ -264,6 +299,7 @@ final class MerchantSweepExecutor
                 || !$row->signed_payload || !$row->signed_at || Carbon::parse($row->signed_at)->lte(now()->subSeconds(60))) {
                 $this->review($current,'signed_transfer_requires_review'); return null;
             }
+            $this->checkFundingReserve($row,$quote);
             try {
                 $payload = json_decode(Crypt::decryptString($row->signed_payload),true,512,JSON_THROW_ON_ERROR);
             } catch (Throwable) { $this->review($current,'signed_payload_unavailable'); return null; }

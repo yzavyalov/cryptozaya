@@ -361,6 +361,10 @@ class OutgoingTransferService
                 $securityAnswer
             );
 
+            if ($wallet instanceof MerchantWallet) {
+                \App\Services\Operations\Fees\MerchantFeeLiabilities::guardLegacy($wallet,$asset,$recipient,$amount);
+            }
+
         } catch (\Throwable $e) {
             DB::table('outgoing_transfer_attempts')
                 ->where('id', $id)

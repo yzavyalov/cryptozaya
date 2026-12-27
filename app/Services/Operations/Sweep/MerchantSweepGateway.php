@@ -50,4 +50,9 @@ class MerchantSweepGateway
         if (config('merchant_processing.sweep_broadcast') !== true) throw new RuntimeException('Sweep broadcast disabled.');
         return $this->request($intent['network'],'broadcast',compact('intent','unsigned','signature','expectedHash'));
     }
+    public function broadcastFee(array $intent, string $unsigned, #[\SensitiveParameter] string $signature, string $expectedHash): array
+    {
+        if (config('merchant_processing.fee_broadcast') !== true) throw new RuntimeException('Fee broadcast disabled.');
+        return $this->request($intent['network'],'broadcast',compact('intent','unsigned','signature','expectedHash'));
+    }
 }

@@ -4,6 +4,7 @@ namespace App\Services\Operations\Processing;
 
 use App\Jobs\Merchant\RunMerchantProcessingTask;
 use App\Services\Operations\Fees\MerchantFeePolicy;
+use App\Services\Operations\Fees\MerchantFeeExecutor;
 use App\Services\Operations\Sweep\MerchantSweepExecutor;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,7 @@ final class MerchantProcessingTasks
                 $groups[] = [MerchantProcessingSources::FEE_MAIN,$network];
                 $groups[] = [MerchantProcessingSources::FEE_SWEEP,$network];
                 if (MerchantFeePolicy::planningEnabled()) $groups[] = [MerchantProcessingSources::FEE_PLAN,$network];
+                if (MerchantFeeExecutor::enabled()) $groups[] = [MerchantProcessingSources::FEE_EXECUTE,$network];
             }
             if (MerchantProcessingSources::sweepEnabled()) {
                 $groups[] = [MerchantProcessingSources::SWEEP_PLAN, $network];
@@ -171,6 +173,13 @@ final class MerchantProcessingTasks
             if ($phase===MerchantSweepExecutor::SIGNED) $delay=5;
             elseif (in_array($phase,[MerchantSweepExecutor::UNKNOWN,MerchantSweepExecutor::SUBMITTED],true)) $delay=30;
             else $delay=15;
+        }
+        if ($row->kind===MerchantProcessingSources::FEE_EXECUTE) {
+            $phase=DB::table('merchant_fee_transfers as t')->join('outgoing_transfer_attempts as o','o.id','=','t.id')
+                ->where('t.fee_batch_id',$row->subject_id)->value('o.status');
+            if ($phase===MerchantFeeExecutor::SIGNED) $delay=5;
+            elseif (in_array($phase,[MerchantFeeExecutor::UNKNOWN,MerchantFeeExecutor::SUBMITTED],true)) $delay=30;
+            elseif ($phase===MerchantFeeExecutor::SIGNING) $delay=15;
         }
         DB::table('merchant_processing_tasks')->where('id', $id)->where('state', 'running')
             ->where('lease_token', $token)->update([
