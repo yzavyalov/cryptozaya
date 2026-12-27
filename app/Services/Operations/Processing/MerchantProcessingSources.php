@@ -6,6 +6,8 @@ use App\Services\Operations\IncomingVerificationService;
 use App\Services\Operations\MerchantCallbackOutbox;
 use App\Services\Operations\MerchantDepositProcessor;
 use App\Services\Operations\OutgoingReconciliationService;
+use App\Services\Operations\Sweep\MerchantSweepPlanner;
+use App\Services\Operations\Sweep\MerchantSweepQuoter;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -17,6 +19,13 @@ final class MerchantProcessingSources
     public const CREDIT = 'credit_deposit';
     public const RECONCILE = 'reconcile_outgoing';
     public const CALLBACK = 'deliver_callback';
+    public const SWEEP_PLAN = 'plan_sweep';
+    public const SWEEP_QUOTE = 'quote_sweep';
+
+    public static function sweepEnabled(): bool
+    {
+        return (bool) config('merchant_processing.sweep_planning') && MerchantSweepPlanner::floor() !== null;
+    }
 
     public static function queues(): array
     {
@@ -28,6 +37,12 @@ final class MerchantProcessingSources
         if (config('merchant_processing.credit_deposits')) {
             $queues[] = 'merchant-credit-tron';
             $queues[] = 'merchant-credit-ethereum';
+        }
+        if (self::sweepEnabled()) {
+            foreach (['tron', 'ethereum'] as $network) {
+                $queues[] = self::queue(self::SWEEP_PLAN, $network);
+                $queues[] = self::queue(self::SWEEP_QUOTE, $network);
+            }
         }
         return $queues;
     }
@@ -45,6 +60,8 @@ final class MerchantProcessingSources
             self::VERIFY => 'merchant-verify-'.$network,
             self::CREDIT => 'merchant-credit-'.$network,
             self::RECONCILE => 'merchant-reconcile-'.$network,
+            self::SWEEP_PLAN => 'merchant-sweep-plan-'.$network,
+            self::SWEEP_QUOTE => 'merchant-sweep-quote-'.$network,
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
     }
@@ -94,14 +111,34 @@ final class MerchantProcessingSources
             });
     }
 
+    private function sweepCredits(): Builder
+    {
+        return DB::table('incoming_transfer_credits as s')
+            ->where('s.wallet_type', 'merchant')->whereNotNull('s.merchant_transaction_id')
+            ->where('s.id', '>=', MerchantSweepPlanner::floor() ?? PHP_INT_MAX)
+            ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('merchant_wallets as w')
+                ->whereColumn('w.id', 's.wallet_id')->where('w.status', 1))
+            ->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('merchant_sweep_receipts as r')
+                ->whereColumn('r.incoming_transfer_credit_id', 's.id'));
+    }
+
+    private function sweepQuotes(): Builder
+    {
+        return DB::table('merchant_sweep_batches as s')
+            ->whereIn('s.state', ['planned', 'quote_retry', 'waiting_main_funds']);
+    }
+
     /** Source rows are durable even if discovery or queue insertion fails. */
     public function undiscovered(string $kind, ?string $network, int $limit): iterable
     {
+        if (in_array($kind, [self::SWEEP_PLAN, self::SWEEP_QUOTE], true) && !self::sweepEnabled()) return [];
         $query = match ($kind) {
             self::VERIFY => $this->incoming(),
             self::CREDIT => $this->incoming(true),
             self::RECONCILE => $this->outgoing(),
             self::CALLBACK => $this->callbacks(),
+            self::SWEEP_PLAN => $this->sweepCredits(),
+            self::SWEEP_QUOTE => $this->sweepQuotes(),
             default => throw new InvalidArgumentException('Unknown processing kind.'),
         };
         if ($kind !== self::CALLBACK) {
@@ -119,6 +156,12 @@ final class MerchantProcessingSources
     /** Never broadcasts funds or changes available/commission balances. */
     public function execute(string $kind, string $subjectId): string
     {
+        if (in_array($kind, [self::SWEEP_PLAN, self::SWEEP_QUOTE], true)) {
+            if (!self::sweepEnabled()) return 'retry';
+            return $kind === self::SWEEP_PLAN
+                ? app(MerchantSweepPlanner::class)->plan((int) $subjectId)
+                : app(MerchantSweepQuoter::class)->quote($subjectId);
+        }
         if ($kind === self::VERIFY) {
             $row = $this->incoming()->where('s.id', $subjectId)->first();
             if (!$row) {

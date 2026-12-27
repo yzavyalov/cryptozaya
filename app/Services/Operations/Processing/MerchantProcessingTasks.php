@@ -29,6 +29,10 @@ final class MerchantProcessingTasks
                 $groups[] = [MerchantProcessingSources::CREDIT, $network];
             }
             $groups[] = [MerchantProcessingSources::RECONCILE, $network];
+            if (MerchantProcessingSources::sweepEnabled()) {
+                $groups[] = [MerchantProcessingSources::SWEEP_PLAN, $network];
+                $groups[] = [MerchantProcessingSources::SWEEP_QUOTE, $network];
+            }
         }
         if (config('merchant_callbacks.enabled')) {
             $groups[] = [MerchantProcessingSources::CALLBACK, null];
