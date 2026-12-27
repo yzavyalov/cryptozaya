@@ -45,6 +45,7 @@ class MerchantWithdrawalService
                 if (Merchanttransaction::where('merchant_id',$owner->id)->where('type_transactions',2)->where('merchant_system_transaction_id',$data['transaction_id'])->exists()) return ['legacy'=>true];
                 $wallet = $owner->withDrawWallet()->where('network',$network)->lockForUpdate()->first();
                 if (!$wallet || (int)$wallet->status!==2 || !$wallet->private_key) return ['unavailable'=>true];
+                \App\Services\Operations\Balances\MerchantPayoutReservations::guardWallet($wallet);
                 $sender = $network === 'ethereum' ? strtolower($wallet->number) : $wallet->number;
                 $id = (string) Str::uuid();
                 $tx = Merchanttransaction::create(['merchant_id'=>$owner->id,'type_transactions'=>2,'status'=>6,'network'=>$network,'wallet_from'=>$sender,'wallet_to'=>$to,'merchant_system_user_id'=>$data['user_id'],'merchant_system_transaction_id'=>$data['transaction_id'],'sum'=>$amount,'currency_id'=>$currencyId]);

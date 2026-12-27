@@ -178,6 +178,10 @@ class OutgoingTransferService
             |--------------------------------------------------------------------------
             */
 
+            if ($wallet instanceof MerchantWallet) {
+                \App\Services\Operations\Balances\MerchantPayoutReservations::guardWallet($wallet);
+            }
+
             // Once verified receipts are reserved for collection, a manual transfer
             // from the same deposit wallet would invalidate that reservation.
             if ($wallet instanceof MerchantWallet && (int)$wallet->status===1

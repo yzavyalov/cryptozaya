@@ -146,6 +146,7 @@ final class MerchantFeeExecutor
             $intent=$this->intent($current,$fee);
             if ($intent!==$this->intent($batch,$fee)) return 'retry';
             if (DB::table('outgoing_transfer_attempts')->where('active_sender',$this->senderLock($current))->lockForUpdate()->first(['id'])) return 'retry';
+            \App\Services\Operations\Balances\MerchantPayoutReservations::guardWallet($wallet);
             $this->reserve($wallet,$current,$q);
             $id=(string)Str::uuid();
             DB::table('outgoing_transfer_attempts')->insert([

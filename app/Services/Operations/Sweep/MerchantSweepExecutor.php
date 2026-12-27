@@ -181,6 +181,8 @@ final class MerchantSweepExecutor
             foreach (array_unique([$sender,$batch->source_address]) as $address) {
                 if (DB::table('outgoing_transfer_attempts')->where('active_sender',$this->senderLock($batch->network,$address))->lockForUpdate()->first(['id'])) return 'retry';
             }
+            $senderWallet=DB::table('merchant_wallets')->where('id',$walletId)->lockForUpdate()->first();
+            \App\Services\Operations\Balances\MerchantPayoutReservations::guardWallet($senderWallet);
             $asset = $fund?($batch->network==='ethereum'?'ETH':'TRX'):$batch->asset;
             $units = OutgoingPreflight::integer($fund?$batch->funding_units:$batch->principal_units);
             $fee = OutgoingPreflight::integer($fund?$batch->funding_fee_units:$batch->sweep_fee_units);
