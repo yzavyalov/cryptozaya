@@ -92,7 +92,7 @@ final class MerchantProcessingTasks
             return 0;
         }
         $config = config('queue.connections.merchant-processing');
-        if (($config['driver'] ?? null) !== 'database'
+        if (($config['driver'] ?? null) !== 'merchant-database'
             || ($config['connection'] ?? null) !== null
             || ($config['table'] ?? null) !== 'jobs'
             || ($config['after_commit'] ?? true) !== false

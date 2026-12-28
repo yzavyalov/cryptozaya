@@ -150,6 +150,34 @@ final class MerchantDepositProcessorTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_boundary_is_read_before_credit_lookup_and_replay_stays_safe(): void
+    {
+        $this->event(1, '100000000');
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        try {
+            $this->assertSame('credited', $this->processor->process(1));
+            $queries = array_column(DB::getQueryLog(), 'query');
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+        $index = function (string $table) use ($queries): int {
+            foreach ($queries as $i => $sql) {
+                if (str_contains($sql, $table)) return $i;
+            }
+            $this->fail('Missing query: '.$table);
+        };
+        $this->assertLessThan($index('incoming_transfer_credits'), $index('crypto_scan_boundaries'));
+        DB::table('crypto_scan_boundaries')->where('network','ethereum')->delete();
+        $this->assertSame('already_credited', $this->processor->process(1));
+        $this->event(2, '1000000');
+        $this->assertSame('retry', $this->processor->process(2));
+        $this->assertSame(1, DB::table('incoming_transfer_credits')->count());
+        $this->assertSame(2, DB::table('merchant_callback_outbox')->count());
+        Http::assertNothingSent();
+    }
+
     public function test_late_observation_is_credited_to_original_order(): void
     {
         DB::table('merchant_deposit_requests')->update(['expires_at' => now()->subMinutes(5)]);

@@ -46,7 +46,7 @@ return [
         // Dedicated transactional queue: the task claim and jobs insert
         // must commit on the same default database connection.
         'merchant-processing' => [
-            'driver' => 'database',
+            'driver' => 'merchant-database',
             'connection' => null,
             'table' => 'jobs',
             'queue' => 'merchant-processing',

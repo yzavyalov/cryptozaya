@@ -23,6 +23,10 @@ final class MerchantDepositProcessor
             $event = DB::table('incoming_transfer_events')->where('id', $eventId)->lockForUpdate()->first();
             if (!$event) return 'review';
             if (!in_array($event->network, ['tron', 'ethereum'], true)) return 'review';
+            // Acquire the network boundary BEFORE locking the credit lookup.
+            // Missing unique-index entries can take gap locks in InnoDB. A
+            // worker waiting on the boundary must not hold that credit gap.
+            $boundary = DB::table('crypto_scan_boundaries')->where('network', $event->network)->lockForUpdate()->first();
             $existing = DB::table('incoming_transfer_credits')->where('incoming_transfer_event_id', $eventId)->lockForUpdate()->first();
             if ($existing) {
                 return $event->status === 'credited' && $existing->wallet_type === 'merchant'
@@ -31,7 +35,6 @@ final class MerchantDepositProcessor
                     ? 'already_credited' : 'review';
             }
             if ($event->status !== 'verified') return $event->status === 'observed' ? 'retry' : 'review';
-            $boundary = DB::table('crypto_scan_boundaries')->where('network', $event->network)->lockForUpdate()->first();
             if (!$boundary || (int) $boundary->first_credit_block <= 0) return 'retry';
             if (!CreditBoundary::allows($event->network, (int) $event->block_number, (int) $boundary->first_credit_block)) return 'review';
 
