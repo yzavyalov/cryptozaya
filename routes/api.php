@@ -21,6 +21,7 @@ Route::middleware('merchant-api')->group(function () {
         Route::post('/deposit', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'deposit']);
         Route::post('/withdraw', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'withdraw']);
         Route::post('/transactions/{id}/confirm', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'confirm'])->whereUuid('id');
+        Route::post('/transactions/{id}/simulate', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'simulate'])->whereUuid('id');
         Route::post('/transactions/{id}/cancel', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'cancel'])->whereUuid('id');
         Route::get('/transactions/{id}', [\App\Http\Controllers\Api\MerchantSandboxController::class, 'show'])->whereUuid('id');
     });

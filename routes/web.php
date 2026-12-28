@@ -30,6 +30,21 @@ Route::prefix('pay')->middleware('throttle:300,1')->withoutMiddleware([
         ->where('token','[a-f0-9]{64}')->name('merchant.checkout.status');
 });
 
+// Read-only sandbox checkout. No session and no real payment instructions.
+Route::prefix('sandbox-pay')->middleware('throttle:120,1')->withoutMiddleware([
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+    \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+    \Illuminate\Cookie\Middleware\EncryptCookies::class,
+    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+])->group(function () {
+    Route::get('/{id}/{token}', [\App\Http\Controllers\MerchantSandboxCheckoutController::class,'show'])
+        ->whereUuid('id')->where('token','[a-f0-9]{64}')->name('sandbox.checkout');
+    Route::get('/{id}/{token}/status', [\App\Http\Controllers\MerchantSandboxCheckoutController::class,'progress'])
+        ->whereUuid('id')->where('token','[a-f0-9]{64}')->name('sandbox.checkout.status');
+});
+
 Route::middleware(['cabinet'])->group(function (){
     Route::get('/cabinet', [PageController::class, 'cabinet'])->name('cabinet');
     Route::post('/logout', LogoutController::class)->name('logout');
@@ -88,7 +103,7 @@ Route::middleware(['cabinet'])->group(function (){
     Route::get('/sandbox', [\App\Http\Controllers\Operations\SandboxCabinetController::class,'index'])->name('sandbox.index');
     Route::post('/sandbox', [\App\Http\Controllers\Operations\SandboxCabinetController::class,'create'])->middleware('throttle:30,1')->name('sandbox.create');
     Route::post('/sandbox/callback-settings', [\App\Http\Controllers\Operations\SandboxCabinetController::class,'saveCallback'])->middleware('throttle:10,1')->name('sandbox.callback-settings');
-    Route::post('/sandbox/{id}/{action}', [\App\Http\Controllers\Operations\SandboxCabinetController::class,'transition'])->whereUuid('id')->whereIn('action',['confirm','cancel'])->middleware('throttle:30,1')->name('sandbox.transition');
+    Route::post('/sandbox/{id}/{action}', [\App\Http\Controllers\Operations\SandboxCabinetController::class,'transition'])->whereUuid('id')->whereIn('action',['confirm','cancel','simulate'])->middleware('throttle:30,1')->name('sandbox.transition');
     //operations
     Route::get('/operations',[OperationController::class,'index'])->middleware(\App\Http\Middleware\CabinetAdmin::class)->name('operations');
     Route::get('/currencies',[OperationController::class,'currencies'])->middleware(\App\Http\Middleware\CabinetAdmin::class)->name('currencies');

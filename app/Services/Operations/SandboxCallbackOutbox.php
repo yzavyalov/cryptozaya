@@ -16,7 +16,9 @@ final class SandboxCallbackOutbox
         if (DB::transactionLevel()<1) throw new RuntimeException('Transaction required');
         $id=(string)Str::uuid();
         $event='sandbox.'.$tx->type.'.'.$status;
-        $payload=json_encode(['sandbox'=>true,'event_id'=>$id,'event'=>$event,'operation_id'=>$tx->id,'transaction_id'=>$tx->transaction_id,'user_id'=>$tx->user_id,'network'=>$tx->network,'currency'=>$tx->currency,'amount'=>(string)$tx->amount,'status'=>$status,'txHash'=>null],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $progress=\App\Services\Merchants\Payments\MerchantSandboxCheckout::isRedirect($tx)?
+            \App\Services\Merchants\Payments\MerchantSandboxCheckout::progress($tx):[];
+        $payload=json_encode(['sandbox'=>true,'event_id'=>$id,'event'=>$event,'operation_id'=>$tx->id,'transaction_id'=>$tx->transaction_id,'user_id'=>$tx->user_id,'network'=>$tx->network,'currency'=>$tx->currency,'amount'=>$progress['requested_amount']??(string)$tx->amount,'status'=>$status,'txHash'=>null]+$progress,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         DB::table('merchant_sandbox_callback_outbox')->insert(['id'=>$id,'merchant_id'=>$tx->merchant_id,'sandbox_transaction_id'=>$tx->id,'event'=>$event,'payload'=>$payload,'status'=>'pending','attempts'=>0,'next_attempt_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
     }
     public static function publicIp(string $ip): bool

@@ -14,7 +14,7 @@ final class SandboxCabinetController extends Controller {
         $rows=DB::table('merchant_sandbox_transactions')->whereIn('merchant_id',$ids)->orderByDesc('created_at')->paginate(20,['*'],'operations');
         $callbacks=DB::table('merchant_sandbox_callback_outbox')->whereIn('merchant_id',$ids)->orderByDesc('created_at')->paginate(20,['id','event','status','attempts','http_status','created_at'],'callbacks');
         $settings=DB::table('sandbox_callback_settings')->whereIn('merchant_id',$ids)->get(['merchant_id','url'])->keyBy('merchant_id');
-        return view('cabinet.operations.sandbox',compact('merchants','rows','callbacks','settings'));
+        return response()->view('cabinet.operations.sandbox',compact('merchants','rows','callbacks','settings'))->header('Cache-Control','private, no-store')->header('Referrer-Policy','no-referrer');
     }
     public function saveCallback(Request $request)
     {
@@ -42,7 +42,7 @@ final class SandboxCabinetController extends Controller {
     }
 
     public function create(Request $request) {
-        $data=$request->validate(['merchant_id'=>'required|integer','type'=>'required|in:deposit,withdraw','currency'=>'required|string','amount'=>'required|string','user_id'=>'required|string','transaction_id'=>'required|string','address'=>'nullable|string']);
+        $data=$request->validate(['merchant_id'=>'required|integer','type'=>'required|in:deposit,withdraw','integration_mode'=>'sometimes|required|in:h2h,redirect','currency'=>'required|string','amount'=>'required|string','user_id'=>'required|string','transaction_id'=>'required|string','address'=>'nullable|string']);
         $merchant=$this->merchant($data['merchant_id']);
         $internal=Request::create('/','POST',[],[],[],['CONTENT_TYPE'=>'application/json'],json_encode($data,JSON_THROW_ON_ERROR));
         $internal->attributes->set('merchant',$merchant);
@@ -54,7 +54,12 @@ final class SandboxCabinetController extends Controller {
         $row=DB::table('merchant_sandbox_transactions')->where('id',$id)->first(); abort_unless($row,404);
         $request->attributes->set('merchant',$this->merchant($row->merchant_id));
         $api=app(MerchantSandboxController::class);
-        $response=$action==='confirm'?$api->confirm($request,$id):$api->cancel($request,$id);
+        if ($action==='simulate') {
+            $data=$request->validate(['received_amount'=>'required|string|max:17']);
+            $internal=Request::create('/','POST',[],[],[],['CONTENT_TYPE'=>'application/json'],json_encode($data,JSON_THROW_ON_ERROR));
+            $internal->attributes->set('merchant',$request->attributes->get('merchant'));
+            $response=$api->simulate($internal,$id);
+        } else $response=$action==='confirm'?$api->confirm($request,$id):$api->cancel($request,$id);
         return back()->with('sandbox_result',$response->getStatusCode().' '.($response->getData(true)['code']??'OK'));
     }
 }
