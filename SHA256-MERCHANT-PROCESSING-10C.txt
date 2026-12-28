@@ -1,0 +1,4 @@
+a2c238ddaa4a04836986c69cb575bacd8e159c98c421800a395b44f990f01f2c  tools/merchant-load10c/Fakes.php
+38242b7d08cda94cc2c86ebf435f006cddfd063663d587229316d1474d2b5138  tools/merchant-load10c/Fixture.php
+d9720ee49f65d40322a9759f5c5fbfe593c90d4735ec76a5f2a314da4dcb9044  tools/merchant-load10c/run.php
+047e6e360314c9f443fd755d35f49c554ce08c1886e391f8b100555df3404fff  README-MERCHANT-PROCESSING-10C.md
