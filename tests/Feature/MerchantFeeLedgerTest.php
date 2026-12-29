@@ -450,6 +450,49 @@ final class MerchantFeeLedgerTest extends TestCase
         $this->assertSame(0,DB::table('merchant_fee_transfers')->count());
     }
 
+    public function test_sweep_fee_revalidation_checks_original_decimals_and_boundaries(): void
+    {
+        $batch=$this->collection(1,'100000000');
+        $this->assertSame('done',$this->ledger()->accrueSweep($batch->id));
+        $entry=$this->entry('sweep_batch',$batch->id);
+        $account=DB::table('merchant_fee_accounts')->where('id',$entry->fee_account_id)->first();
+        $matches=fn()=>DB::transaction(fn()=>$this->ledger()->sourceMatches($account,$entry));
+        $this->assertTrue($matches());
+        DB::table('incoming_transfer_events')->where('id',1)->update(['decimals'=>18]);
+        $this->assertFalse($matches());
+        DB::table('incoming_transfer_events')->where('id',1)->update(['decimals'=>6]);
+        DB::table('incoming_transfer_credits')->where('incoming_transfer_event_id',1)->update(['decimals'=>18]);
+        $this->assertFalse($matches());
+        DB::table('incoming_transfer_credits')->where('incoming_transfer_event_id',1)->update(['decimals'=>6]);
+        DB::table('crypto_scan_boundaries')->where('network','ethereum')->update(['first_credit_block'=>102]);
+        $this->assertFalse($matches());
+        DB::table('crypto_scan_boundaries')->where('network','ethereum')->update(['first_credit_block'=>100]);
+        config(['merchant_processing.fee_first_credit_id'=>'2']);
+        $this->assertFalse($matches());
+        config(['merchant_processing.fee_first_credit_id'=>'1']);
+        $this->assertTrue($matches());
+
+        // The executor must refuse this source without signing or creating an outgoing journal.
+        config(['merchant_processing.fee_batch_min_entries'=>1,'merchant_processing.fee_execution'=>true]);
+        $this->assertSame('done',$this->feePlanner()->plan((int)$entry->id));
+        $id=$this->entry('sweep_batch',$batch->id)->fee_batch_id;
+        [$gateway,$proof,$executor]=$this->feeExecutorMocks();
+        DB::table('incoming_transfer_events')->where('id',1)->update(['decimals'=>18]);
+        $this->assertSame('review',$executor->process($id));
+        $this->assertSame('reserved',$this->entry('sweep_batch',$batch->id)->state);
+        $this->assertSame(0,DB::table('merchant_fee_transfers')->count());
+    }
+
+    public function test_external_fee_revalidation_refuses_event_below_configured_floor(): void
+    {
+        $id=$this->plannedFee();
+        config(['merchant_processing.fee_execution'=>true,'merchant_processing.fee_first_event_id'=>'2']);
+        [$gateway,$proof,$executor]=$this->feeExecutorMocks();
+        $this->assertSame('review',$executor->process($id));
+        $this->assertSame('reserved',$this->entry('main_event','1')->state);
+        $this->assertSame(0,DB::table('merchant_fee_transfers')->count());
+    }
+
     public function test_fee_execution_queue_discovery_is_idempotent(): void
     {
         $id=$this->plannedFee();

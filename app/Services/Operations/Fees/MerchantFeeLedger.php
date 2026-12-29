@@ -104,28 +104,15 @@ final class MerchantFeeLedger
                 && $batch->asset===$account->asset && $batch->main_address===$account->main_address
                 && $batch->principal_units===$entry->base_units && TransferEvidence::hex($row->tx_hash)===$entry->evidence_hash;
             if (!$matches) return false;
-            $receipts=DB::table('merchant_sweep_receipts as r')->join('incoming_transfer_credits as c','c.id','=','r.incoming_transfer_credit_id')
-                ->join('incoming_transfer_events as e','e.id','=','c.incoming_transfer_event_id')
-                ->where('r.sweep_batch_id',$batch->id)->get(['r.amount_units as reserved_units','c.*','e.status as event_status',
-                    'e.amount_units as event_units','e.network as event_network','e.asset as event_asset','e.recipient as event_recipient']);
-            if ($receipts->count()!==(int)$batch->receipt_count || $receipts->isEmpty() || $receipts->count()>500) return false;
-            $sum='0';
-            foreach ($receipts as $receipt) {
-                if ($receipt->wallet_type!=='merchant' || (int)$receipt->merchant_id!==(int)$batch->merchant_id
-                    || (int)$receipt->wallet_id!==(int)$batch->source_wallet_id || (int)$receipt->merchant_transaction_id!==(int)$batch->merchant_transaction_id
-                    || $receipt->network!==$batch->network || $receipt->asset!==$batch->asset || $receipt->event_status!=='credited'
-                    || $receipt->event_network!==$batch->network || $receipt->event_asset!==$batch->asset
-                    || $receipt->amount_units!==$receipt->reserved_units || $receipt->event_units!==$receipt->reserved_units
-                    || !$this->validUnits($receipt->reserved_units)
-                    || !IncomingCreditService::addressMatches($batch->network,$batch->source_address,$receipt->event_recipient)) return false;
-                $sum=ExactUnits::add($sum,$receipt->reserved_units);
-            }
-            return $sum===$entry->base_units;
+            // Use the same eligibility checks at accrual and before signing/broadcast.
+            return $this->sweepReceiptSum($batch)===$entry->base_units;
         }
         if ($entry->source_type!=='main_event' || $entry->classification!=='external'
             || !preg_match('/^[1-9][0-9]{0,17}$/D',$entry->source_id)) return false;
         $event=DB::table('incoming_transfer_events')->where('id',$entry->source_id)->first();
-        if (!$event || $event->status!=='verified' || $event->network!==$account->network || $event->asset!==$account->asset
+        $floor=MerchantFeePolicy::eventFloor();
+        if ($floor===null || (int)$entry->source_id<(int)$floor) return false;
+        if (!$event || $event->status!=='verified' || !$this->validUnits($event->amount_units) || $event->network!==$account->network || $event->asset!==$account->asset
             || (int)$event->decimals!==(int)$account->decimals || $event->amount_units!==$entry->base_units
             || $event->tx_hash!==$entry->evidence_hash || !IncomingCreditService::addressMatches($account->network,$account->main_address,$event->recipient)
             || !RecipientAddress::canonical($account->network,$event->sender)) return false;
@@ -143,6 +130,36 @@ final class MerchantFeeLedger
         return !MerchantSweepWallets::addressQuery('merchant_wallets',$account->network,$event->sender)->exists();
     }
 
+    /** Exact source eligibility shared by accrual and pre-send revalidation. */
+    private function sweepReceiptSum(object $batch): ?string
+    {
+        $floor=MerchantFeePolicy::creditFloor();
+        if ($floor===null) return null;
+        $credits=DB::table('merchant_sweep_receipts as r')->join('incoming_transfer_credits as c','c.id','=','r.incoming_transfer_credit_id')
+            ->join('incoming_transfer_events as e','e.id','=','c.incoming_transfer_event_id')
+            ->where('r.sweep_batch_id',$batch->id)->get(['c.*','r.amount_units as reserved_units','e.status as event_status',
+                'e.amount_units as event_units','e.network as event_network','e.asset as event_asset','e.decimals as event_decimals',
+                'e.recipient as event_recipient','e.block_number as event_block']);
+        $boundary=DB::table('crypto_scan_boundaries')->where('network',$batch->network)->first();
+        if (!$boundary || (int)$boundary->first_credit_block<=0) return null;
+        if ($credits->isEmpty() || $credits->count()!==(int)$batch->receipt_count || $credits->count()>500) return null;
+        $sum='0';
+        foreach ($credits as $credit) {
+            if ((int)$credit->id<(int)$floor || $credit->wallet_type!=='merchant' || $credit->user_id!==null
+                || (int)$credit->merchant_id!==(int)$batch->merchant_id || (int)$credit->wallet_id!==(int)$batch->source_wallet_id
+                || (int)$credit->merchant_transaction_id!==(int)$batch->merchant_transaction_id || $credit->network!==$batch->network
+                || $credit->asset!==$batch->asset || (int)$credit->decimals!==(int)$batch->decimals
+                || $credit->event_status!=='credited' || $credit->event_units!==$credit->reserved_units || $credit->amount_units!==$credit->reserved_units
+                || $credit->event_network!==$batch->network || $credit->event_asset!==$batch->asset || (int)$credit->event_decimals!==(int)$batch->decimals
+                || !IncomingCreditService::addressMatches($batch->network,$batch->source_address,$credit->event_recipient)
+                || !CreditBoundary::allows($batch->network,(int)$credit->event_block,(int)$boundary->first_credit_block)
+                || !$this->validUnits($credit->reserved_units)) return null;
+            $sum=ExactUnits::add($sum,$credit->reserved_units);
+        }
+        if ($sum!==$batch->principal_units) return null;
+        return $sum;
+    }
+
     public function accrueSweep(string $id): string
     {
         if (!MerchantFeePolicy::enabled()) return 'retry';
@@ -154,28 +171,10 @@ final class MerchantFeeLedger
             $wallet=MerchantFeePolicy::mainWallet((int)$batch->merchant_id,(int)$batch->main_wallet_id,$batch->network,$batch->main_address);
             $row=$this->sweepTransfer($id);
             if (!$wallet || !$row || !$this->validSweep($batch,$row)) return 'review';
-            $credits=DB::table('merchant_sweep_receipts as r')->join('incoming_transfer_credits as c','c.id','=','r.incoming_transfer_credit_id')
-                ->join('incoming_transfer_events as e','e.id','=','c.incoming_transfer_event_id')
-                ->where('r.sweep_batch_id',$id)->get(['c.*','r.amount_units as reserved_units','e.status as event_status',
-                    'e.amount_units as event_units','e.network as event_network','e.asset as event_asset','e.decimals as event_decimals',
-                    'e.recipient as event_recipient','e.block_number as event_block']);
             $boundary=DB::table('crypto_scan_boundaries')->where('network',$batch->network)->first();
             if (!$boundary || (int)$boundary->first_credit_block<=0) return 'retry';
-            if ($credits->isEmpty() || $credits->count()!==(int)$batch->receipt_count || $credits->count()>500) return 'review';
-            $sum='0';
-            foreach ($credits as $credit) {
-                if ((int)$credit->id<(int)MerchantFeePolicy::creditFloor() || $credit->wallet_type!=='merchant' || $credit->user_id!==null
-                    || (int)$credit->merchant_id!==(int)$batch->merchant_id || (int)$credit->wallet_id!==(int)$batch->source_wallet_id
-                    || (int)$credit->merchant_transaction_id!==(int)$batch->merchant_transaction_id || $credit->network!==$batch->network
-                    || $credit->asset!==$batch->asset || (int)$credit->decimals!==(int)$batch->decimals
-                    || $credit->event_status!=='credited' || $credit->event_units!==$credit->reserved_units || $credit->amount_units!==$credit->reserved_units
-                    || $credit->event_network!==$batch->network || $credit->event_asset!==$batch->asset || (int)$credit->event_decimals!==(int)$batch->decimals
-                    || !IncomingCreditService::addressMatches($batch->network,$batch->source_address,$credit->event_recipient)
-                    || !CreditBoundary::allows($batch->network,(int)$credit->event_block,(int)$boundary->first_credit_block)
-                    || !$this->validUnits($credit->reserved_units)) return 'review';
-                $sum=ExactUnits::add($sum,$credit->reserved_units);
-            }
-            if ($sum!==$batch->principal_units) return 'review';
+            $sum=$this->sweepReceiptSum($batch);
+            if ($sum===null) return 'review';
             return $this->record($wallet,$batch->asset,(int)$batch->decimals,$batch->main_address,'sweep_batch',$id,
                 TransferEvidence::hex($row->tx_hash),$sum,'sweep');
         },3);

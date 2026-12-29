@@ -168,30 +168,36 @@ final class MerchantLedgerMovements
         if (!$hash || !is_int($proof['block_number']??null) || !is_string($proof['block_hash']??null)
             || !$this->validBlock($hash,$proof['block_number'],$proof['block_hash']) || ($proof['status']??null)!==$row->status) return 'review';
         $fee=OutgoingPreflight::integer($proof['fee_units']??null);
-        return DB::transaction(function () use ($id,$row,$opening,$proof,$units,$fp,$hash,$fee) {
-            $wallet=MerchantBalancePolicy::wallet((int)$opening->merchant_id,(int)$opening->wallet_id);
-            if (!$wallet || !($currentOpening=MerchantLedgerPolicy::opening($wallet)) || $currentOpening->checkpoint_id!==$opening->checkpoint_id) return 'review';
-            $current=DB::table('outgoing_transfer_attempts')->where('id',$id)->lockForUpdate()->first();
-            if (!$current || !$this->identity($current,$wallet,$this->amount($current)) || $this->amount($current)!==$units
-                || !hash_equals($fp,$this->fingerprint($current,$units))) return 'review';
-            $old=DB::table('merchant_ledger_outgoing_proofs')->where('id',$id)->lockForUpdate()->first();
-            if ($old) return $this->replay($current,$old,$fp);
-            if ($proof['block_number']===(int)$currentOpening->block_number && $proof['block_hash']!==$currentOpening->block_hash) return 'review';
-            $inOpening=$proof['block_number']<=(int)$currentOpening->block_number;
-            if ($inOpening && $current->source==='merchant_payout') return 'review';
-            $entries=[];
-            if (!$inOpening) {
-                if ($current->status==='confirmed') $entries[]=$this->entry($currentOpening,$current->asset,'debit','principal',
-                    $this->classification($currentOpening,$current->recipient),'outgoing',$id,$hash,$proof['block_number'],$proof['block_hash'],$units);
-                if ($fee!=='0') $entries[]=$this->entry($currentOpening,MerchantBalancePolicy::native($current->network),'debit','gas',
-                    'network_fee','outgoing',$id,$hash,$proof['block_number'],$proof['block_hash'],$fee);
-            }
-            if (!$this->append($entries)) return 'review';
-            DB::table('merchant_ledger_outgoing_proofs')->insert(['id'=>$id,'wallet_id'=>$wallet->id,'network'=>$current->network,'tx_hash'=>$hash,
-                'status'=>$current->status,'block_number'=>$proof['block_number'],'block_hash'=>$proof['block_hash'],'fee_units'=>$fee,
-                'in_opening'=>$inOpening,'fingerprint'=>$fp,'created_at'=>now(),'updated_at'=>now()]);
-            if ($current->source==='merchant_payout') return $this->payouts->settle($current,$wallet,$fee);
-            return 'done';
-        },3);
+        try {
+            return DB::transaction(function () use ($id,$row,$opening,$proof,$units,$fp,$hash,$fee) {
+                $wallet=MerchantBalancePolicy::wallet((int)$opening->merchant_id,(int)$opening->wallet_id);
+                if (!$wallet || !($currentOpening=MerchantLedgerPolicy::opening($wallet)) || $currentOpening->checkpoint_id!==$opening->checkpoint_id) return 'review';
+                $current=DB::table('outgoing_transfer_attempts')->where('id',$id)->lockForUpdate()->first();
+                if (!$current || !$this->identity($current,$wallet,$this->amount($current)) || $this->amount($current)!==$units
+                    || !hash_equals($fp,$this->fingerprint($current,$units))) return 'review';
+                $old=DB::table('merchant_ledger_outgoing_proofs')->where('id',$id)->lockForUpdate()->first();
+                if ($old) return $this->replay($current,$old,$fp);
+                if ($proof['block_number']===(int)$currentOpening->block_number && $proof['block_hash']!==$currentOpening->block_hash) return 'review';
+                $inOpening=$proof['block_number']<=(int)$currentOpening->block_number;
+                if ($inOpening && $current->source==='merchant_payout') return 'review';
+                $entries=[];
+                if (!$inOpening) {
+                    if ($current->status==='confirmed') $entries[]=$this->entry($currentOpening,$current->asset,'debit','principal',
+                        $this->classification($currentOpening,$current->recipient),'outgoing',$id,$hash,$proof['block_number'],$proof['block_hash'],$units);
+                    if ($fee!=='0') $entries[]=$this->entry($currentOpening,MerchantBalancePolicy::native($current->network),'debit','gas',
+                        'network_fee','outgoing',$id,$hash,$proof['block_number'],$proof['block_hash'],$fee);
+                }
+                if (!$this->append($entries)) return 'review';
+                DB::table('merchant_ledger_outgoing_proofs')->insert(['id'=>$id,'wallet_id'=>$wallet->id,'network'=>$current->network,'tx_hash'=>$hash,
+                    'status'=>$current->status,'block_number'=>$proof['block_number'],'block_hash'=>$proof['block_hash'],'fee_units'=>$fee,
+                    'in_opening'=>$inOpening,'fingerprint'=>$fp,'created_at'=>now(),'updated_at'=>now()]);
+                if ($current->source==='merchant_payout' && $this->payouts->settle($current,$wallet,$fee)!=='done')
+                    throw new MerchantLedgerSettlementReview('Payout hold settlement refused.');
+                return 'done';
+            },3);
+        } catch (MerchantLedgerSettlementReview) {
+            // No partial proof, ledger legs or hold mutation may survive a rejected settlement.
+            return 'review';
+        }
     }
 }

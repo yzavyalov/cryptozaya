@@ -361,6 +361,40 @@ final class MerchantFinancialLedgerTest extends TestCase
         $this->assertSame(2,DB::table('merchant_ledger_entries')->count());
     }
 
+    public function test_rejected_standalone_payout_settlement_rolls_back_ledger_and_proof(): void
+    {
+        config(['merchant_processing.financial_ledger'=>true,'merchant_processing.payout_reservations'=>true]);
+        $this->open(3,['USDT'=>'10000000']);
+        $q=\Mockery::mock(MerchantSweepQuoteProvider::class);
+        $q->shouldReceive('quote')->once()->andReturn(OutgoingPreflight::describe('ethereum','USDT','2000000','10000000','1000','100'));
+        $this->app->instance(MerchantSweepQuoteProvider::class,$q);
+        $hold=app(MerchantPayoutReservations::class)->reserve(1,3,'P-review','USDT','2',$this->walletAddress(2));
+        $id=DB::transaction(function () use ($hold) {
+            $id=$this->outgoing(3,$this->walletAddress(2),'payout_signing','merchant_payout',$hold->request_hash);
+            app(MerchantLedgerPayoutSettlement::class)->attach(1,$hold->id,$id);
+            return $id;
+        });
+        DB::table('outgoing_transfer_attempts')->where('id',$id)->update([
+            'status'=>'confirmed','active_sender'=>null,'tx_hash'=>'0x'.hash('sha256',$id),
+        ]);
+        // An inconsistent hold must not leave a committed debit/proof on rejection.
+        DB::table('merchant_payout_reservations')->where('id',$hold->id)->update(['request_hash'=>str_repeat('f',64)]);
+        $this->evidence('confirmed','90');
+        $this->assertSame('review',app(MerchantLedgerMovements::class)->outgoing($id));
+        $this->assertSame(0,DB::table('merchant_ledger_entries')->count());
+        $this->assertSame(0,DB::table('merchant_ledger_outgoing_proofs')->count());
+        $this->assertSame('attached',DB::table('merchant_payout_reservations')->where('id',$hold->id)->value('state'));
+        // Simulate operator reconciliation of the fixture, then prove a clean replay.
+        DB::table('merchant_payout_reservations')->where('id',$hold->id)->update(['request_hash'=>$hold->request_hash]);
+        $this->evidence('confirmed','90');
+        $s=app(MerchantLedgerMovements::class);
+        $this->assertSame('done',$s->outgoing($id));
+        $this->assertSame('done',$s->outgoing($id));
+        $this->assertSame(2,DB::table('merchant_ledger_entries')->count());
+        $this->assertSame(1,DB::table('merchant_ledger_outgoing_proofs')->count());
+        $this->assertSame('confirmed',DB::table('merchant_payout_reservations')->where('id',$hold->id)->value('state'));
+    }
+
     public function test_tron_solid_read_exact_and_rejects_moving_head(): void
     {
         $address='TD5gsCwxykWsLN9aPrq2TAfNjByuZKYp4E';
