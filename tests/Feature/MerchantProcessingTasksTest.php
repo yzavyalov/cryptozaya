@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\Operations\Processing\MerchantProcessingTasks;
+use App\Services\Operations\Processing\MerchantProcessingSources;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -212,6 +213,162 @@ final class MerchantProcessingTasksTest extends TestCase
         $this->assertSame(0, $this->tasks->discover(200));
         $this->assertSame(0, $this->tasks->dispatch(1000));
         $this->assertSame(150, DB::table('jobs')->count());
+        Http::assertNothingSent();
+    }
+
+    private function seedDispatchTask(string $kind, string $queue, array $fields = []): int
+    {
+        return (int) DB::table('merchant_processing_tasks')->insertGetId(array_replace([
+            'kind' => $kind, 'subject_id' => (string) Str::uuid(), 'queue' => $queue,
+            'state' => 'ready', 'next_attempt_at' => now()->subMinute(),
+            'created_at' => now(), 'updated_at' => now(),
+        ], $fields));
+    }
+
+    private function queuedCount(string $queue): int
+    {
+        return DB::table('jobs')->where('queue', $queue)->count();
+    }
+
+    private function enableAllDispatchQueues(): void
+    {
+        // Dispatch only; these tests do not execute any task or fake a broadcast.
+        // The minimal table is needed by payout recovery's schema guard.
+        Schema::create('merchant_payout_requests', fn (Blueprint $t) => $t->uuid('id')->primary());
+        config([
+            'merchant_callbacks.enabled' => true,
+            'merchant_processing.credit_deposits' => true,
+            'merchant_processing.sweep_planning' => true,
+            'merchant_processing.sweep_first_credit_id' => 1,
+            'merchant_processing.sweep_execution' => true,
+            'merchant_processing.fee_accrual' => true,
+            'merchant_processing.fee_first_event_id' => 1,
+            'merchant_processing.fee_first_credit_id' => 1,
+            'merchant_processing.fee_planning' => true,
+            'merchant_processing.fee_execution' => true,
+            'merchant_processing.balance_refresh' => true,
+            'merchant_processing.financial_ledger' => true,
+            'merchant_processing.funding_planning' => true,
+        ]);
+        $this->assertCount(33, MerchantProcessingSources::queues());
+    }
+
+    public function test_full_configuration_uses_spare_capacity_and_protects_small_queues(): void
+    {
+        $this->enableAllDispatchQueues();
+        $tron = MerchantProcessingSources::queue(MerchantProcessingSources::VERIFY, 'tron');
+        $eth = MerchantProcessingSources::queue(MerchantProcessingSources::VERIFY, 'ethereum');
+        $payout = MerchantProcessingSources::queue(MerchantProcessingSources::PAYOUT, 'ethereum');
+        $callback = MerchantProcessingSources::queue(MerchantProcessingSources::CALLBACK);
+        for ($i = 0; $i < 300; ++$i) {
+            $this->seedDispatchTask(MerchantProcessingSources::VERIFY, $tron);
+            $this->seedDispatchTask(MerchantProcessingSources::VERIFY, $eth);
+        }
+        for ($i = 0; $i < 75; ++$i) {
+            $this->seedDispatchTask(MerchantProcessingSources::CALLBACK, $callback);
+        }
+        $this->seedDispatchTask(MerchantProcessingSources::PAYOUT, $payout);
+        $wireCount = DB::table('merchant_processing_tasks')->count();
+        $this->assertSame(300, $this->tasks->dispatch(300));
+        $this->assertSame(300, DB::table('jobs')->count());
+        $this->assertSame(75, $this->queuedCount($callback));
+        $this->assertSame(1, $this->queuedCount($payout));
+        $this->assertSame(112, $this->queuedCount($tron));
+        $this->assertSame(112, $this->queuedCount($eth));
+        $this->assertSame($wireCount, DB::table('merchant_processing_tasks')->count());
+        $this->assertSame(300, $this->tasks->dispatch(300));
+        $this->assertSame(76, $this->tasks->dispatch(300));
+        $this->assertSame(0, $this->tasks->dispatch(300));
+        $this->assertSame(676, DB::table('jobs')->count());
+        $this->assertSame(676, DB::table('merchant_processing_tasks')->where('state', 'queued')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_budget_smaller_than_queue_count_uses_oldest_heads_without_overdispatch(): void
+    {
+        config(['merchant_callbacks.enabled' => true]);
+        $tron = $this->seedDispatchTask(MerchantProcessingSources::VERIFY, 'merchant-verify-tron');
+        $eth = $this->seedDispatchTask(MerchantProcessingSources::VERIFY, 'merchant-verify-ethereum', [
+            'next_attempt_at' => now()->subMinutes(3),
+        ]);
+        $callback = $this->seedDispatchTask(MerchantProcessingSources::CALLBACK, 'merchant-webhooks', [
+            'next_attempt_at' => now()->subMinutes(2),
+        ]);
+        $this->assertSame(0, $this->tasks->dispatch(0));
+        $this->assertSame(0, $this->tasks->dispatch(-1));
+        $this->assertSame(0, $this->tasks->discover(0));
+        $this->assertSame(0, $this->tasks->discover(-1));
+        $this->assertSame(1, $this->tasks->dispatch(1));
+        $this->assertSame('queued', DB::table('merchant_processing_tasks')->where('id', $eth)->value('state'));
+        $this->assertSame('ready', DB::table('merchant_processing_tasks')->where('id', $tron)->value('state'));
+        $this->assertSame('ready', DB::table('merchant_processing_tasks')->where('id', $callback)->value('state'));
+        $this->assertSame(1, $this->tasks->dispatch(1));
+        $this->assertSame('queued', DB::table('merchant_processing_tasks')->where('id', $callback)->value('state'));
+        $this->assertSame(1, $this->tasks->dispatch(1));
+        $this->assertSame(0, $this->tasks->dispatch(1));
+        $this->assertSame(3, DB::table('jobs')->count());
+    }
+
+    public function test_six_normal_dispatch_windows_can_enqueue_75_callbacks_without_accelerating_deadlines(): void
+    {
+        $this->enableAllDispatchQueues();
+        $this->freezeTime(function () {
+            $callbacks = 0;
+            $other = 0;
+            for ($window = 0; $window < 6; ++$window) {
+                // 25 exact deposits (two notifications each) and 25 payouts
+                // (one terminal notification each) => 75 logical callbacks/min.
+                $batch = $window % 2 === 0 ? 13 : 12;
+                for ($i = 0; $i < $batch; ++$i) {
+                    $this->seedDispatchTask(MerchantProcessingSources::CALLBACK, 'merchant-webhooks', [
+                        'next_attempt_at' => now(),
+                    ]);
+                }
+                for ($i = 0; $i < 25; ++$i) {
+                    $this->seedDispatchTask(MerchantProcessingSources::VERIFY, 'merchant-verify-tron', [
+                        'next_attempt_at' => now(),
+                    ]);
+                }
+                $callbacks += $batch;
+                $other += 25;
+                $this->assertSame($batch + 25, $this->tasks->dispatch(300));
+                $this->assertSame($callbacks, $this->queuedCount('merchant-webhooks'));
+                $this->assertSame($other, $this->queuedCount('merchant-verify-tron'));
+                $this->travel(10)->seconds();
+            }
+            $this->assertSame(75, $this->queuedCount('merchant-webhooks'));
+            $this->assertSame(225, DB::table('jobs')->count());
+            $this->assertSame(0, DB::table('merchant_processing_tasks')->where('state', 'ready')->count());
+            Http::assertNothingSent();
+        });
+    }
+
+    public function test_round_robin_shares_budget_and_never_touches_disabled_or_not_due_tasks(): void
+    {
+        config(['merchant_callbacks.enabled' => true]);
+        $queues = ['merchant-verify-tron', 'merchant-verify-ethereum', 'merchant-webhooks'];
+        foreach ($queues as $queue) {
+            $kind = $queue === 'merchant-webhooks' ? MerchantProcessingSources::CALLBACK : MerchantProcessingSources::VERIFY;
+            for ($i = 0; $i < 10; ++$i) $this->seedDispatchTask($kind, $queue);
+        }
+        $disabled = $this->seedDispatchTask(MerchantProcessingSources::CREDIT, 'merchant-credit-tron');
+        $future = $this->seedDispatchTask(MerchantProcessingSources::VERIFY, 'merchant-verify-tron', [
+            'state' => 'retry', 'next_attempt_at' => now()->addHour(),
+        ]);
+        $liveLease = (string) Str::uuid();
+        $live = $this->seedDispatchTask(MerchantProcessingSources::VERIFY, 'merchant-verify-ethereum', [
+            'state' => 'running', 'lease_until' => now()->addMinute(), 'lease_token' => $liveLease, 'next_attempt_at' => null,
+        ]);
+        $unknown = $this->seedDispatchTask(MerchantProcessingSources::VERIFY, 'unknown-queue');
+        $this->assertSame(6, $this->tasks->dispatch(6));
+        foreach ($queues as $queue) $this->assertSame(2, $this->queuedCount($queue));
+        $this->assertSame(24, $this->tasks->dispatch(300));
+        $this->assertSame(0, $this->tasks->dispatch(300));
+        $this->assertSame('ready', DB::table('merchant_processing_tasks')->where('id', $disabled)->value('state'));
+        $this->assertSame('ready', DB::table('merchant_processing_tasks')->where('id', $unknown)->value('state'));
+        $this->assertSame('retry', DB::table('merchant_processing_tasks')->where('id', $future)->value('state'));
+        $this->assertSame($liveLease, DB::table('merchant_processing_tasks')->where('id', $live)->value('lease_token'));
+        $this->assertSame('running', DB::table('merchant_processing_tasks')->where('id', $live)->value('state'));
         Http::assertNothingSent();
     }
 }

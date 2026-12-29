@@ -28,7 +28,7 @@ final class MerchantProcessingTasks
 
     public function discover(int $limit): int
     {
-        if (!config('merchant_processing.enabled')) {
+        if (!config('merchant_processing.enabled') || $limit <= 0) {
             return 0;
         }
         $count = 0;
@@ -88,7 +88,7 @@ final class MerchantProcessingTasks
     /** Database queue + journal lease commit atomically on the same connection. */
     public function dispatch(int $limit): int
     {
-        if (!config('merchant_processing.enabled')) {
+        if (!config('merchant_processing.enabled') || $limit <= 0) {
             return 0;
         }
         $config = config('queue.connections.merchant-processing');
@@ -101,9 +101,10 @@ final class MerchantProcessingTasks
             throw new RuntimeException('Merchant processing queue configuration is unsafe.');
         }
 
-        $count = 0;
-        // Per-queue budget: a backlog in one network cannot exhaust dispatch capacity for another.
-        $perQueue = max(1, intdiv($limit, count(MerchantProcessingSources::queues())));
+        // Snapshot only eligible work. Empty/disabled queues consume no budget.
+        // Each queue contributes at most $limit candidates, so the snapshot
+        // remains bounded (the scheduled command caps $limit at 1000).
+        $buckets = [];
         foreach (MerchantProcessingSources::queues() as $queue) {
             if ($queue === 'merchant-webhooks' && !config('merchant_callbacks.enabled')) {
                 continue;
@@ -111,9 +112,34 @@ final class MerchantProcessingTasks
             if (str_starts_with($queue, 'merchant-credit-') && !config('merchant_processing.credit_deposits')) {
                 continue;
             }
-            $ids = $this->due(DB::table('merchant_processing_tasks')->where('queue', $queue))
-                ->orderBy('id')->limit($perQueue)->pluck('id');
-            foreach ($ids as $id) {
+            $rows = $this->due(DB::table('merchant_processing_tasks')->where('queue', $queue))
+                ->selectRaw("id, CASE WHEN state IN ('ready', 'retry') THEN next_attempt_at ELSE lease_until END AS due_at")
+                ->orderBy('due_at')->orderBy('id')->limit($limit)->get()->all();
+            if ($rows !== []) {
+                $buckets[] = ['queue' => $queue, 'rows' => $rows];
+            }
+        }
+
+        // Start with the oldest eligible head, including when the budget is
+        // smaller than the number of active queues. Round-robin thereafter:
+        // every nonempty queue gets one opportunity before any gets another.
+        usort($buckets, static function (array $a, array $b): int {
+            $firstA = $a['rows'][0];
+            $firstB = $b['rows'][0];
+            return ((string) $firstA->due_at <=> (string) $firstB->due_at)
+                ?: ((int) $firstA->id <=> (int) $firstB->id);
+        });
+
+        $count = 0;
+        // No requery loop: a competing dispatcher may have claimed a candidate
+        // after the snapshot. Skip it safely and continue with other candidates.
+        for ($round = 0; $buckets !== [] && $count < $limit; ++$round) {
+            foreach ($buckets as $index => $bucket) {
+                $queue = $bucket['queue'];
+                $id = (int) $bucket['rows'][$round]->id;
+                if (!isset($bucket['rows'][$round + 1])) {
+                    unset($buckets[$index]);
+                }
                 $queued = DB::transaction(function () use ($id, $queue) {
                     $row = $this->due(DB::table('merchant_processing_tasks')->where('id', $id)->where('queue', $queue))
                         ->lockForUpdate()->first();
@@ -131,6 +157,9 @@ final class MerchantProcessingTasks
                 }, 3);
                 if ($queued) {
                     ++$count;
+                    if ($count === $limit) {
+                        break;
+                    }
                 }
             }
         }
