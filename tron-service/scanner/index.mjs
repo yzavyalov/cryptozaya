@@ -7,6 +7,7 @@ import { signedHeaders } from '../shared/internalHmac.mjs';
 import { loadCursor, saveCursor } from './solidScan.mjs';
 import { createRpcClient, retryDelay, retryAfterMs } from './rpcPolicy.mjs';
 import { scanCycle } from './scanCycle.mjs';
+import { createDailyCreditBudget, parseDailyCreditLimit } from './dailyCreditBudget.mjs';
 
 dotenv.config({ path: fileURLToPath(new URL('../../.env', import.meta.url)), quiet: true });
 
@@ -19,6 +20,9 @@ if (base.protocol !== 'https:' && !(base.protocol === 'http:' && ['localhost', '
     throw new Error('HTTPS required');
 }
 
+const SCAN_MODE = process.env.TRON_SCAN_MODE ?? 'receipts';
+if (!['receipts', 'shadow', 'indexed'].includes(SCAN_MODE)) throw new Error('Invalid TRON_SCAN_MODE');
+const DAILY_CREDIT_LIMIT = parseDailyCreditLimit(process.env.TRON_SCAN_DAILY_CREDIT_LIMIT);
 const BATCH_SIZE = 50;
 const IDLE_DELAY = 60000;
 const CATCHUP_DELAY = 250;
@@ -30,7 +34,8 @@ fs.closeSync(fd);
 process.on('exit', () => { fs.unlinkSync(lock); });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
 
-const rpcClient = createRpcClient(TRON_GRID_KEY);
+const budget = createDailyCreditBudget(file + '.credit-budget.json', { limit: DAILY_CREDIT_LIMIT });
+const rpcClient = createRpcClient(TRON_GRID_KEY, globalThis.fetch, { budget });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 let internalRequests = 0;
@@ -63,7 +68,7 @@ async function internal(method, route, data) {
 }
 
 const metrics = values => Object.entries(values).map(([key, value]) => `${key}=${value}`).join(' ');
-console.info(`${new Date().toISOString()} TRON scanner started batch_size=${BATCH_SIZE} idle_delay_ms=${IDLE_DELAY}`);
+console.info(`${new Date().toISOString()} TRON scanner started mode=${SCAN_MODE} batch_size=${BATCH_SIZE} idle_delay_ms=${IDLE_DELAY} daily_credit_limit=${DAILY_CREDIT_LIMIT}`);
 let failures = 0;
 while (true) {
     const started = performance.now();
@@ -77,6 +82,7 @@ while (true) {
             readCursor: () => loadCursor(file, Number(TRON_SCAN_START_BLOCK)),
             writeCursor: next => saveCursor(file, next),
             batchSize: BATCH_SIZE,
+            mode: SCAN_MODE,
         });
         failures = 0;
         const elapsed = Math.max(performance.now() - started, 1);
