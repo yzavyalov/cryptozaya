@@ -3,7 +3,7 @@ import { commission } from "../../wallet/commission.mjs";
 
 import { getTronWeb } from "../../shared/tronWebClient.mjs";
 import { TOKENS } from "../../shared/tokens.mjs";
-import { tronPreflight } from "../../signer/preflight.mjs";
+import { tronPreflight, exactTokenBalance } from "../../signer/preflight.mjs";
 
 const router = express.Router();
 
@@ -20,7 +20,7 @@ router.get("/exact-balance/:asset/:address", async (req, res) => {
             units = String(value);
         } else {
             const contract = await tron.contract([{constant:true,inputs:[{name:"owner",type:"address"}],name:"balanceOf",outputs:[{name:"",type:"uint256"}],type:"function"}], TOKENS.USDT.address);
-            units = (await contract.balanceOf(address).call({from:address})).toString();
+            units = exactTokenBalance(await contract.balanceOf(address).call({from:address}));
         }
         if (!/^[0-9]{1,78}$/.test(units)) throw new Error("Invalid balance");
         res.json({units});

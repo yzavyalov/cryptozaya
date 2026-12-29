@@ -27,7 +27,7 @@ export async function checkEthereumFunds(intent, prepared, provider, tokenAddres
         const contract = new Contract(address, abi, provider);
         if (await contract.balanceOf(intent.sender) < units) fail();
         const result = await provider.call({from:intent.sender,to:address,data:tx.data,value:0n});
-        if (result !== '0x' && result !== '0x'+'0'.repeat(63)+'1') fail();
+        if (result !== '0x'+'0'.repeat(63)+'1' && !(intent.asset==='USDT' && result==='0x')) fail();
     }
 }
 
@@ -42,5 +42,8 @@ export async function broadcastMerchantEthereum(body, provider, tokenAddress) {
     const { intent } = checkedIntent(body.intent, 'ethereum');
     if (verifyPayment(intent,body.unsigned,body.signature).hash !== body.expectedHash) fail();
     await checkEthereumFunds(intent, {unsigned:body.unsigned}, provider, tokenAddress);
+    const tx=Transaction.from(body.unsigned);
+    const gas=await provider.estimateGas({from:intent.sender,to:tx.to,value:tx.value,data:tx.data});
+    if (typeof gas!=='bigint' || gas<=0n || gas>tx.gasLimit) fail();
     return broadcastEthereum(body, provider);
 }

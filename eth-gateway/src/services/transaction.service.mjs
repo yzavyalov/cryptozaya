@@ -10,6 +10,7 @@ import {
 } from "ethers";
 
 import { assertEthereumSender } from "../lib/sender.mjs";
+import { readTransactionEvidence } from "./transaction-evidence.mjs";
 import { decryptPrivateKeySafe } from "../lib/crypto.mjs";
 import { getProvider } from "../lib/provider.mjs";
 import { logToFile } from "../lib/logger.mjs";
@@ -381,108 +382,6 @@ export async function sendTokenTransaction({
  * Получение информации о транзакции
  */
 export async function getTransactionByHash(hash) {
-    logToFile("=== getTransactionByHash START ===", {
-        hash
-    });
-
-    try {
-        if (!hash) {
-            throw new Error("hash is required");
-        }
-
-        const provider = getProvider();
-
-        const [tx, receipt, currentBlock] =
-            await Promise.all([
-                provider.getTransaction(hash),
-                provider.getTransactionReceipt(hash),
-                provider.getBlockNumber()
-            ]);
-
-        if (!tx) {
-            const notFoundResult = {
-                hash,
-                found: false,
-                status: "not_found"
-            };
-
-            logToFile(
-                "Transaction not found:",
-                notFoundResult
-            );
-
-            logToFile(
-                "=== getTransactionByHash END ===\n"
-            );
-
-            return notFoundResult;
-        }
-
-        const network = await provider.getNetwork();
-        if (network.chainId !== 1n) throw new Error("Unexpected chain");
-        if (receipt) {
-            const canonical = await provider.getBlock(receipt.blockNumber);
-            if (!canonical || canonical.hash !== receipt.blockHash || tx.blockHash !== receipt.blockHash) throw new Error("Noncanonical receipt");
-        }
-        let finalized = false;
-        if (receipt) {
-            try {
-                const finalBlock = await provider.getBlock("finalized");
-                finalized = !!finalBlock && finalBlock.number >= receipt.blockNumber;
-            } catch { finalized = false; }
-        }
-        let confirmations = 0;
-        let status = "pending";
-
-        if (receipt?.blockNumber) {
-            confirmations = Math.max(
-                currentBlock - receipt.blockNumber + 1,
-                0
-            );
-
-            status = receipt.status === 1
-                ? "confirmed"
-                : "failed";
-        }
-
-        let actualFee = null;
-        if (receipt && typeof receipt.gasUsed === 'bigint' && typeof receipt.gasPrice === 'bigint') {
-            actualFee=receipt.gasUsed*receipt.gasPrice;
-            if (receipt.blobGasUsed!=null || receipt.blobGasPrice!=null) {
-                actualFee=typeof receipt.blobGasUsed==='bigint' && typeof receipt.blobGasPrice==='bigint'
-                    ? actualFee+receipt.blobGasUsed*receipt.blobGasPrice : null;
-            }
-        }
-        const result = {
-            found: true,
-            hash: tx.hash,
-            from: tx.from,
-            to: tx.to,
-            value_wei: tx.value.toString(),
-            chain_id: network.chainId.toString(),
-            input: tx.data,
-            logs: receipt?.logs.map(l => ({address:l.address, topics:Array.from(l.topics), data:l.data, index:l.index})) ?? [],
-            value_eth: formatEther(tx.value),
-            nonce: tx.nonce,
-            block_number: receipt?.blockNumber ?? null,
-            block_hash: receipt?.blockHash ?? null,
-            finalized,
-            fee_wei: actualFee===null?null:actualFee.toString(),
-            confirmations,
-            status
-        };
-
-        logToFile("Transaction result:", result);
-        logToFile("=== getTransactionByHash END ===\n");
-
-        return result;
-
-    } catch (err) {
-        logToFile(
-            "getTransactionByHash error:",
-            err.message || err
-        );
-
-        throw err;
-    }
+    // Preserve the established response format; do not log provider replies or errors.
+    return readTransactionEvidence(hash,getProvider());
 }

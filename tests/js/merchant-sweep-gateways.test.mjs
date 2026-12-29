@@ -92,3 +92,58 @@ test('TRX broadcast verifies hash and sends exact signed protobuf envelope',asyn
         assert.equal(sends,1);
     } finally { tron.fullNode.request=original; }
 });
+
+test('ETH refuses changed gas estimate or failed preflight without broadcasting',async()=>{
+    const result=await prepareMerchantEthereum(body(ethIntent),provider,token,decrypt);
+    const request={intent:ethIntent,unsigned:result.unsigned,signature:result.signature,expectedHash:result.hash};
+    let sent=0;
+    for(const estimateGas of [async()=>21001n,async()=>0n,async()=>{throw Error('RPC unavailable');}]) {
+        await assert.rejects(broadcastMerchantEthereum(request,{...provider,estimateGas,send:async()=>{sent++;}},token));
+    }
+    assert.equal(sent,0);
+});
+
+test('TRC20 sign and broadcast both simulate and refuse reverted transfer before send',async()=>{
+    const intent={...tronIntent,asset:'USDT',maxFeeUnits:'102000000'};
+    const originalContract=tron.contract;
+    const originalRequest=tron.fullNode.request;
+    let simulate=0,sent=0,decrypted=0,allowed=true;
+    tron.contract=async()=>({balanceOf:()=>({call:async()=>100000000n})});
+    tron.fullNode.request=async(path,payload)=>{
+        if(path==='wallet/triggerconstantcontract') {
+            simulate++;
+            assert.equal(payload.function_selector,'transfer(address,uint256)');
+            return {result:{result:allowed},constant_result:[allowed?'0'.repeat(63)+'1':'0'.repeat(64)]};
+        }
+        if(path==='wallet/broadcasthex') {sent++;throw Error('unexpected broadcast');}
+        throw Error('unexpected RPC '+path);
+    };
+    try {
+        allowed=false;
+        await assert.rejects(prepareMerchantTron(body(intent),tron,()=>{decrypted++;return alice.privateKey;}));
+        assert.equal(decrypted,0);
+        allowed=true;
+        const result=await prepareMerchantTron(body(intent),tron,()=>{decrypted++;return alice.privateKey;});
+        assert.equal(decrypted,1);
+        allowed=false;
+        await assert.rejects(broadcastMerchantTron({intent,unsigned:result.unsigned,
+            signature:result.signature,expectedHash:result.hash},tron));
+        assert.equal(simulate,3);assert.equal(sent,0);
+    } finally {tron.contract=originalContract;tron.fullNode.request=originalRequest;}
+});
+
+test('ERC20 USDC requires true simulation; only USDT permits legacy empty result',async()=>{
+    for(const asset of ['USDT','USDC']) {
+        const intent={...ethIntent,asset};
+        const mock={...provider,call:async tx=>tx.data.startsWith('0x70a08231')?
+            '0x'+(2000000n).toString(16).padStart(64,'0'):'0x'};
+        if(asset==='USDT') {
+            assert.equal(typeof (await prepareMerchantEthereum(body(intent),mock,token,decrypt)).hash,'string');
+        } else {
+            await assert.rejects(prepareMerchantEthereum(body(intent),mock,token,decrypt));
+            const yes={...mock,call:async tx=>tx.data.startsWith('0x70a08231')?
+                '0x'+(2000000n).toString(16).padStart(64,'0'):'0x'+'0'.repeat(63)+'1'};
+            assert.equal(typeof (await prepareMerchantEthereum(body(intent),yes,token,decrypt)).hash,'string');
+        }
+    }
+});
