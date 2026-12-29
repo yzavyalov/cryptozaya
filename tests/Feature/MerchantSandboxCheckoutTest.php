@@ -34,7 +34,7 @@ final class MerchantSandboxCheckoutTest extends TestCase
         Http::fake();
         Http::preventStrayRequests();
         Schema::create('merchants',function(Blueprint $t){
-            $t->id();$t->string('name');$t->integer('status');$t->string('token');$t->timestamps();
+            $t->id();$t->string('name');$t->integer('status');$t->string('token')->nullable();$t->timestamps();
         });
         foreach ([
             '2026_12_16_020000_create_merchant_sandbox_transactions_table.php',
@@ -189,6 +189,49 @@ final class MerchantSandboxCheckoutTest extends TestCase
         $order=$this->createOrder(['currency'=>'ETH','amount'=>'0.00000003']);
         $this->simulate($order,'0.00000001')->assertOk()->assertJson(['received_amount'=>'0.00000001','remaining_amount'=>'0.00000002']);
         $this->postJson($this->operation($order).'/confirm',[],$this->authHeaders())->assertOk()->assertJson(['payment_status'=>'paid','received_amount'=>'0.00000003']);
+        Http::assertNothingSent();
+    }
+
+    public function test_sandbox_rechecks_revoked_bearer_before_read_create_or_transition(): void
+    {
+        $order=$this->createOrder();
+        $stale=\App\Models\Merchant::findOrFail(1);
+        DB::table('merchants')->where('id',1)->update(['token'=>hash('sha256','rotated')]);
+        $api=app(\App\Http\Controllers\Api\MerchantSandboxController::class);
+        $request=\Illuminate\Http\Request::create('/','POST',[],[],[],['CONTENT_TYPE'=>'application/json'],
+            json_encode($this->payload(['transaction_id'=>'second-order']),JSON_THROW_ON_ERROR));
+        $request->attributes->set('merchant',$stale);
+        foreach ([fn()=>$api->show($request,$order['operation_id']),
+                  fn()=>$api->deposit($request),fn()=>$api->confirm($request,$order['operation_id'])] as $action) {
+            try { $action(); $this->fail('Stale credential accepted.'); }
+            catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { $this->assertSame(403,$e->getStatusCode()); }
+        }
+        $this->assertSame(1,DB::table('merchant_sandbox_transactions')->count());
+        $this->assertSame('created',DB::table('merchant_sandbox_transactions')->value('status'));
+        $this->assertSame(0,DB::table('merchant_sandbox_callback_outbox')->count());
+        $this->getJson($this->operation($order),['Authorization'=>'Bearer rotated'])->assertOk();
+        Http::assertNothingSent();
+    }
+
+    public function test_cabinet_sandbox_rechecks_membership_without_requiring_api_token(): void
+    {
+        Schema::create('merchant_user',function(Blueprint $t){$t->id();$t->unsignedBigInteger('merchant_id');$t->unsignedBigInteger('user_id');});
+        DB::table('merchant_user')->insert(['merchant_id'=>1,'user_id'=>10]);
+        $identity=\App\Models\Merchant::findOrFail(1);
+        $request=\Illuminate\Http\Request::create('/','POST',[],[],[],['CONTENT_TYPE'=>'application/json'],
+            json_encode($this->payload(),JSON_THROW_ON_ERROR));
+        $request->attributes->set('merchant',$identity);
+        $request->attributes->set('sandbox_cabinet_user_id',10);
+        DB::table('merchants')->where('id',1)->update(['token'=>null]);
+        $api=app(\App\Http\Controllers\Api\MerchantSandboxController::class);
+        $result=$api->deposit($request);
+        $this->assertSame(201,$result->getStatusCode());
+        $id=$result->getData(true)['operation_id'];
+        DB::table('merchant_user')->delete();
+        try { $api->confirm($request,$id); $this->fail('Removed member accepted.'); }
+        catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) { $this->assertSame(403,$e->getStatusCode()); }
+        $this->assertSame('created',DB::table('merchant_sandbox_transactions')->value('status'));
+        $this->assertSame(0,DB::table('merchant_sandbox_callback_outbox')->count());
         Http::assertNothingSent();
     }
 }

@@ -9,6 +9,7 @@ use App\Http\Requests\Api\WithdrawRequest;
 use App\Services\Operations\MerchantDepositService;
 use App\Services\Operations\MerchantDepositProgress;
 use App\Services\Merchants\Payments\MerchantCheckout;
+use App\Services\Merchants\MerchantApiAccess;
 use App\Services\Operations\CurrencyService;
 use App\Services\Operations\MerchantWithdrawalService;
 use App\Services\Operations\Payouts\MerchantPayoutRequests;
@@ -37,23 +38,29 @@ class OperationController extends Controller
 
     public function withdrawalStatus(Request $request,string $id)
     {
-        $merchantId=$request->attributes->get('merchant')->id;
-        if (Schema::hasTable('merchant_payout_requests')) {
-            $queued=DB::table('merchant_payout_requests')->where('merchant_id',$merchantId)->where('id',$id)->first();
-            if ($queued) return response()->json(MerchantPayoutRequests::response($queued));
-        }
-        $row=DB::table('outgoing_transfer_attempts')
-            ->where('merchant_id',$merchantId)
-            ->where('source','merchant_api')->where('id',$id)->first();
-        if (!$row) return response()->json(['code'=>'NOT_FOUND'],404);
-        return response()->json(['operation_id'=>$row->id,'status'=>$row->status,'txHash'=>$row->tx_hash]);
+        return DB::transaction(function () use ($request,$id) {
+            $owner=MerchantApiAccess::locked($request->attributes->get('merchant'));
+            if (!$owner) return response()->json(['code'=>'MERCHANT_INACTIVE'],403);
+            $merchantId=$owner->id;
+            if (Schema::hasTable('merchant_payout_requests')) {
+                $queued=DB::table('merchant_payout_requests')->where('merchant_id',$merchantId)->where('id',$id)->first();
+                if ($queued) return response()->json(MerchantPayoutRequests::response($queued));
+            }
+            $row=DB::table('outgoing_transfer_attempts')
+                ->where('merchant_id',$merchantId)
+                ->where('source','merchant_api')->where('id',$id)->first();
+            if (!$row) return response()->json(['code'=>'NOT_FOUND'],404);
+            return response()->json(['operation_id'=>$row->id,'status'=>$row->status,'txHash'=>$row->tx_hash]);
+        },3);
     }
 
     public function depositStatus(Request $request,string $id)
     {
-        $merchantId=$request->attributes->get('merchant')->id;
         try {
-            return DB::transaction(function () use ($merchantId, $id) {
+            return DB::transaction(function () use ($request, $id) {
+                $owner=MerchantApiAccess::locked($request->attributes->get('merchant'));
+                if (!$owner) return response()->json(['code'=>'MERCHANT_INACTIVE'],403);
+                $merchantId=$owner->id;
                 $row=DB::table('merchant_transactions')
                     ->where('merchant_id',$merchantId)->where('type_transactions',1)
                     ->where('id',$id)->lockForUpdate()->first();

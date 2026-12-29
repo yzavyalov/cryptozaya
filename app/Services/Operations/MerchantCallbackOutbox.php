@@ -28,6 +28,14 @@ final class MerchantCallbackOutbox
         $row=DB::transaction(function() use($id){
             $r=DB::table('merchant_callback_outbox')->where('id',$id)->lockForUpdate()->first();
             if (!$r || $r->attempts>=10 || !in_array($r->status,['pending','retry','sending'],true) || ($r->status==='sending' ? !$r->lease_until || $r->lease_until>now()->toDateTimeString() : !$r->next_attempt_at || $r->next_attempt_at>now()->toDateTimeString())) return null;
+            if (!MerchantCallbackIdentity::live($r)) {
+                // Preserve payload/history. Identity conflict is terminal for automatic delivery.
+                DB::table('merchant_callback_outbox')->where('id',$id)->update([
+                    'status'=>'dead','next_attempt_at'=>null,'lease_until'=>null,'lease_token'=>null,
+                    'http_status'=>null,'updated_at'=>now(),
+                ]);
+                return null;
+            }
             $r->lease_token=(string)Str::uuid(); $r->attempts++;
             DB::table('merchant_callback_outbox')->where('id',$id)->update(['status'=>'sending','attempts'=>$r->attempts,'lease_token'=>$r->lease_token,'lease_until'=>now()->addMinutes(2),'updated_at'=>now()]);
             return $r;

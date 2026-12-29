@@ -194,4 +194,16 @@ final class MerchantCabinetIntegrationTest extends TestCase
             ['password'=>self::PASSWORD,'confirm_replace'=>'1','expected_revision'=>'legacy'])->assertRedirect('/');
         $this->assertSame(0,DB::table('merchant_integration_settings')->count());
     }
+
+    public function test_duplicate_and_empty_bearer_tokens_fail_closed(): void
+    {
+        $digest=hash('sha256',self::LEGACY);
+        DB::table('merchants')->where('id',2)->update(['token'=>$digest]);
+        $this->getJson('/api/check',['Authorization'=>'Bearer '.self::LEGACY])->assertUnauthorized();
+        DB::table('merchants')->where('id',2)->update(['token'=>hash('sha256','')]);
+        $this->getJson('/api/check',['Authorization'=>'Bearer '])->assertUnauthorized();
+        $response=$this->getJson('/api/check',['Authorization'=>'Bearer '.self::LEGACY])->assertOk();
+        $this->assertStringContainsString('no-store',$response->headers->get('Cache-Control'));
+        Http::assertNothingSent();
+    }
 }

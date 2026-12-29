@@ -316,4 +316,68 @@ final class Security10FinalTest extends TestCase
         $this->getJson($url,['Authorization'=>'Bearer test-token-2'])->assertNotFound();
         Http::assertNothingSent();
     }
+
+    public function test_live_callback_rejects_wrong_owner_and_corrupt_payload_before_http(): void
+    {
+        Schema::create('merchant_transactions',function(Blueprint $t){
+            $t->id();$t->unsignedBigInteger('merchant_id');$t->integer('type_transactions');
+            $t->string('network');$t->string('merchant_system_transaction_id');$t->string('merchant_system_user_id');
+        });
+        (require database_path('migrations/2026_12_16_000000_create_merchant_callback_outbox_table.php'))->up();
+        $outbox=app(\App\Services\Operations\MerchantCallbackOutbox::class);
+        config(['merchant_callbacks.enabled'=>true,'merchant_callbacks.destinations'=>[]]);
+        foreach ([1,2,3] as $i) {
+            DB::table('merchant_transactions')->insert(['id'=>$i,'merchant_id'=>1,'type_transactions'=>1,
+                'network'=>'tron','merchant_system_transaction_id'=>'order-'.$i,'merchant_system_user_id'=>'customer']);
+            $tx=DB::table('merchant_transactions')->where('id',$i)->first();
+            DB::transaction(fn()=>$outbox->enqueue($tx,'deposit.confirmed',str_repeat('a',64),'1','USDT'));
+        }
+        $rows=DB::table('merchant_callback_outbox')->orderBy('merchant_transaction_id')->get();
+        $this->assertTrue(\App\Services\Operations\MerchantCallbackIdentity::live($rows[0]));
+        $this->assertFalse($outbox->deliver($rows[0]->id));
+        $this->assertSame('retry',DB::table('merchant_callback_outbox')->where('id',$rows[0]->id)->value('status'));
+        $this->assertSame(1,(int)DB::table('merchant_callback_outbox')->where('id',$rows[0]->id)->value('attempts'));
+        $p=json_decode($rows[1]->payload,true);$p['merchant_id']=2;
+        DB::table('merchant_callback_outbox')->where('id',$rows[1]->id)->update(['merchant_id'=>2,'payload'=>json_encode($p)]);
+        $p=json_decode($rows[2]->payload,true);$p['merchant_system_transaction_id']=['bad'];
+        DB::table('merchant_callback_outbox')->where('id',$rows[2]->id)->update(['payload'=>json_encode($p)]);
+        foreach ([$rows[1],$rows[2]] as $row) {
+            $before=DB::table('merchant_callback_outbox')->where('id',$row->id)->first();
+            $this->assertFalse($outbox->deliver($row->id));
+            $after=DB::table('merchant_callback_outbox')->where('id',$row->id)->first();
+            $this->assertSame('dead',$after->status);
+            $this->assertSame(0,(int)$after->attempts);
+            $this->assertSame($before->payload,$after->payload);
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_sandbox_callback_rejects_wrong_owner_and_live_payload_before_http(): void
+    {
+        config(['sandbox_callbacks.enabled'=>true,
+            'sandbox_callbacks.destinations.1'=>['url'=>'https://one.example.test/hook','secret'=>str_repeat('a',64)],
+            'sandbox_callbacks.destinations.2'=>['url'=>'https://two.example.test/hook','secret'=>str_repeat('b',64)]]);
+        $header=['Authorization'=>'Bearer test-token-1'];
+        $outbox=app(\App\Services\Operations\SandboxCallbackOutbox::class);
+        foreach ([1,2] as $i) {
+            $id=$this->postJson('/api/sandbox/deposit',['currency'=>'USDT (trc20)','amount'=>'1.25',
+                'user_id'=>1,'transaction_id'=>'callback-'.$i],$header)->assertCreated()->json('operation_id');
+            $this->postJson('/api/sandbox/transactions/'.$id.'/confirm',[],$header)->assertOk();
+            $row=DB::table('merchant_sandbox_callback_outbox')->where('sandbox_transaction_id',$id)->first();
+            $this->assertTrue(\App\Services\Operations\MerchantCallbackIdentity::sandbox($row));
+            if ($i===1) {
+                DB::table('merchant_sandbox_callback_outbox')->where('id',$row->id)->update(['merchant_id'=>2]);
+            } else {
+                $p=json_decode($row->payload,true);$p['sandbox']=false;
+                DB::table('merchant_sandbox_callback_outbox')->where('id',$row->id)->update(['payload'=>json_encode($p)]);
+            }
+            $before=DB::table('merchant_sandbox_callback_outbox')->where('id',$row->id)->first();
+            $this->assertFalse($outbox->deliver($row->id));
+            $after=DB::table('merchant_sandbox_callback_outbox')->where('id',$row->id)->first();
+            $this->assertSame('dead',$after->status);
+            $this->assertSame(0,(int)$after->attempts);
+            $this->assertSame($before->payload,$after->payload);
+        }
+        Http::assertNothingSent();
+    }
 }

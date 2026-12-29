@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Crypt;
 use App\Services\Operations\SandboxCallbackSettings;
+use App\Services\Merchants\MerchantApiAccess;
 final class SandboxCabinetController extends Controller {
     private function merchant($id) { return auth()->user()->merchants()->where('merchants.id',$id)->whereIn('merchants.status',[1,2])->firstOrFail(); }
     public function index() {
@@ -30,9 +31,8 @@ final class SandboxCabinetController extends Controller {
         $merchant=$this->merchant($id);
         DB::transaction(function () use ($merchant,$url,$secret) {
             // Re-check membership and active state while saving; no outgoing HTTP request.
-            $owner=$this->merchant($merchant->id);
-            $locked=DB::table('merchants')->where('id',$owner->id)->lockForUpdate()->first();
-            abort_unless($locked && in_array((int)$locked->status,[1,2],true),403);
+            $owner=MerchantApiAccess::lockedCabinet((int)$merchant->id,(int)auth()->id());
+            abort_unless($owner,403);
             DB::table('sandbox_callback_settings')->upsert([[
                 'merchant_id'=>$owner->id,'url'=>$url,'encrypted_secret'=>Crypt::encryptString($secret),
                 'created_at'=>now(),'updated_at'=>now(),
@@ -46,6 +46,7 @@ final class SandboxCabinetController extends Controller {
         $merchant=$this->merchant($data['merchant_id']);
         $internal=Request::create('/','POST',[],[],[],['CONTENT_TYPE'=>'application/json'],json_encode($data,JSON_THROW_ON_ERROR));
         $internal->attributes->set('merchant',$merchant);
+        $internal->attributes->set('sandbox_cabinet_user_id',(int)auth()->id());
         $api=app(MerchantSandboxController::class);
         $response=$data['type']==='deposit'?$api->deposit($internal):$api->withdraw($internal);
         return back()->with('sandbox_result',$response->getStatusCode().' '.($response->getData(true)['code']??'OK'));
@@ -53,11 +54,13 @@ final class SandboxCabinetController extends Controller {
     public function transition(Request $request,string $id,string $action) {
         $row=DB::table('merchant_sandbox_transactions')->where('id',$id)->first(); abort_unless($row,404);
         $request->attributes->set('merchant',$this->merchant($row->merchant_id));
+        $request->attributes->set('sandbox_cabinet_user_id',(int)auth()->id());
         $api=app(MerchantSandboxController::class);
         if ($action==='simulate') {
             $data=$request->validate(['received_amount'=>'required|string|max:17']);
             $internal=Request::create('/','POST',[],[],[],['CONTENT_TYPE'=>'application/json'],json_encode($data,JSON_THROW_ON_ERROR));
             $internal->attributes->set('merchant',$request->attributes->get('merchant'));
+            $internal->attributes->set('sandbox_cabinet_user_id',(int)auth()->id());
             $response=$api->simulate($internal,$id);
         } else $response=$action==='confirm'?$api->confirm($request,$id):$api->cancel($request,$id);
         return back()->with('sandbox_result',$response->getStatusCode().' '.($response->getData(true)['code']??'OK'));

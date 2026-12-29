@@ -3,6 +3,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Merchant;
+use App\Services\Merchants\MerchantApiAccess;
 use App\Services\Merchants\Payments\MerchantSandboxCheckout;
 use App\Services\Operations\OutgoingPreflight;
 use App\Services\Operations\SandboxPayload;
@@ -12,6 +13,16 @@ use Illuminate\Support\Str;
 
 final class MerchantSandboxController extends Controller
 {
+    private function lockedOwner(Request $request): Merchant
+    {
+        $identity=$request->attributes->get('merchant');
+        $actor=$request->attributes->get('sandbox_cabinet_user_id');
+        $owner=is_int($actor) && $identity instanceof Merchant?
+            MerchantApiAccess::lockedCabinet((int)$identity->id,$actor):MerchantApiAccess::locked($identity,true);
+        abort_unless($owner,403,'Merchant unavailable.');
+        return $owner;
+    }
+
     public function deposit(Request $request) { return $this->create($request,'deposit'); }
     public function withdraw(Request $request) { return $this->create($request,'withdraw'); }
     private function create(Request $request,string $type) {
@@ -23,11 +34,10 @@ final class MerchantSandboxController extends Controller
             return response()->json(['code'=>'INVALID_INTEGRATION_MODE'],422);
         // Keep the historical H2H fingerprint exactly as it was.
         if ($mode==='redirect') $data['integration_mode']='redirect';
-        $merchant=$request->attributes->get('merchant');
         $key=hash('sha256',$data['transaction_id']);
         $hash=hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
-        $result=DB::transaction(function() use ($merchant,$data,$key,$hash) {
-            abort_unless(in_array((int)Merchant::whereKey($merchant->id)->lockForUpdate()->firstOrFail()->status,[1,2],true),403);
+        $result=DB::transaction(function() use ($request,$data,$key,$hash) {
+            $merchant=$this->lockedOwner($request);
             $query=DB::table('merchant_sandbox_transactions')->where('merchant_id',$merchant->id);
             $existing=(clone $query)->where('request_key',$key)->first();
             if ($existing) return [hash_equals($existing->request_hash,$hash)?200:409,$existing];
@@ -44,8 +54,11 @@ final class MerchantSandboxController extends Controller
         return $result[0]===409?response()->json(['code'=>'IDEMPOTENCY_CONFLICT'],409):$this->result($result[1],$result[0]);
     }
     public function show(Request $request,string $id) {
-        $row=DB::table('merchant_sandbox_transactions')->where('merchant_id',$request->attributes->get('merchant')->id)->where('id',$id)->first();
-        return $row?$this->result($row,200):response()->json(['code'=>'NOT_FOUND'],404);
+        return DB::transaction(function() use ($request,$id) {
+            $owner=$this->lockedOwner($request);
+            $row=DB::table('merchant_sandbox_transactions')->where('merchant_id',$owner->id)->where('id',$id)->first();
+            return $row?$this->result($row,200):response()->json(['code'=>'NOT_FOUND'],404);
+        },3);
     }
     public function confirm(Request $request,string $id) { return $this->transition($request,$id,'successful'); }
     public function cancel(Request $request,string $id) { return $this->transition($request,$id,'cancelled'); }
@@ -54,9 +67,8 @@ final class MerchantSandboxController extends Controller
         return $this->transition($request,$id,'simulate');
     }
     private function transition(Request $request,string $id,string $target) {
-        $merchant=$request->attributes->get('merchant');
-        return DB::transaction(function() use ($merchant,$id,$target,$request) {
-            abort_unless(in_array((int)Merchant::whereKey($merchant->id)->lockForUpdate()->firstOrFail()->status,[1,2],true),403);
+        return DB::transaction(function() use ($id,$target,$request) {
+            $merchant=$this->lockedOwner($request);
             $query=DB::table('merchant_sandbox_transactions')->where('merchant_id',$merchant->id)->where('id',$id);
             $row=(clone $query)->lockForUpdate()->first();
             if (!$row) return response()->json(['code'=>'NOT_FOUND'],404);

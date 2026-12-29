@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Api\OperationController;
+use App\Models\Merchant;
 use App\Services\Operations\IncomingCreditService;
 use App\Services\Operations\MerchantDepositProcessor;
 use App\Services\Operations\MerchantDepositProgress;
@@ -42,9 +43,10 @@ final class MerchantDepositProcessorTest extends TestCase
         Http::fake();
         Http::preventStrayRequests();
 
-        foreach (['users', 'merchants'] as $name) {
-            Schema::create($name, fn (Blueprint $t) => $t->id());
-        }
+        Schema::create('users', fn (Blueprint $t) => $t->id());
+        Schema::create('merchants', function (Blueprint $t) {
+            $t->id(); $t->integer('status')->default(2); $t->string('token')->nullable();
+        });
         Schema::create('wallets', function (Blueprint $t) {
             $t->id(); $t->string('network'); $t->string('number');
         });
@@ -77,7 +79,7 @@ final class MerchantDepositProcessorTest extends TestCase
             '2026_12_26_170000_support_multiple_merchant_deposit_receipts.php',
         ] as $migration) (require database_path('migrations/'.$migration))->up();
 
-        DB::table('merchants')->insert([['id' => 1], ['id' => 2]]);
+        DB::table('merchants')->insert([['id'=>1,'token'=>hash('sha256','deposit-test-1')], ['id'=>2,'token'=>hash('sha256','deposit-test-2')]]);
         DB::table('currencies')->insert(['id' => 1, 'name' => 'USDT (erc20)', 'network' => 'ethereum']);
         DB::table('merchant_wallets')->insert([
             'id' => 1, 'merchant_id' => 1, 'network' => 'ethereum', 'number' => $this->address,
@@ -249,13 +251,18 @@ final class MerchantDepositProcessorTest extends TestCase
         $this->event(1, '95000000');
         $this->processor->process(1);
         $request = Request::create('/api/deposits/1','GET');
-        $request->attributes->set('merchant',(object)['id'=>1]);
+        $request->attributes->set('merchant',Merchant::findOrFail(1));
         $response = app(OperationController::class)->depositStatus($request,'1');
         $this->assertSame(200,$response->getStatusCode());
         $this->assertSame('95',$response->getData(true)['received_amount']);
         $this->assertSame('partially_paid',$response->getData(true)['payment_status']);
-        $request->attributes->set('merchant',(object)['id'=>2]);
+        $request->attributes->set('merchant',Merchant::findOrFail(2));
         $this->assertSame(404,app(OperationController::class)->depositStatus($request,'1')->getStatusCode());
+        $request->attributes->set('merchant',Merchant::findOrFail(1));
+        DB::table('merchants')->where('id',1)->update(['token'=>hash('sha256','rotated-token')]);
+        $this->assertSame(403,app(OperationController::class)->depositStatus($request,'1')->getStatusCode());
+        $request->attributes->set('merchant',Merchant::findOrFail(1));
+        $this->assertSame(200,app(OperationController::class)->depositStatus($request,'1')->getStatusCode());
     }
     public function test_tron_overpayment_and_case_sensitive_address(): void
     {
