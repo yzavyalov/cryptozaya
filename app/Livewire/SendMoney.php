@@ -468,7 +468,6 @@ class SendMoney extends Component
             $this->securityQuestion = '';
 
         } catch (\App\Services\Operations\WithdrawalChallengeRequired $e) {
-            $this->operationId = (string) Str::uuid();
             $this->securityQuestion = $e->question;
             $this->addError('securityAnswer', $e->getMessage());
             return;

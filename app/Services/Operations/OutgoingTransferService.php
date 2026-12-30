@@ -370,6 +370,28 @@ class OutgoingTransferService
             }
 
         } catch (\Throwable $e) {
+            if ($e instanceof WithdrawalChallengeRequired) {
+                // Authorization is incomplete and broadcast has not started.
+                // Remove only this operation's provisional claim.
+                $released = DB::table('outgoing_transfer_attempts')
+                    ->where('id', $id)
+                    ->where('user_id', $userId)
+                    ->where('wallet_type', $walletType)
+                    ->where('wallet_id', $walletId)
+                    ->where('request_hash', $fingerprint)
+                    ->where('status', 'processing')
+                    ->whereNull('tx_hash')
+                    ->delete();
+
+                if ($released !== 1) {
+                    throw new RuntimeException(
+                        'Unable to release provisional authorization claim.'
+                    );
+                }
+
+                throw $e;
+            }
+
             DB::table('outgoing_transfer_attempts')
                 ->where('id', $id)
                 ->where('status', 'processing')
@@ -378,10 +400,6 @@ class OutgoingTransferService
                     'active_sender' => null,
                     'updated_at' => now(),
                 ]);
-
-            if ($e instanceof WithdrawalChallengeRequired) {
-                throw $e;
-            }
 
             throw new RuntimeException(
                 'Preflight rejected: check balance, fee and network availability. No broadcast attempted.'
